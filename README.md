@@ -20,6 +20,7 @@ A web-based clinical management system for orthopedic clinics and rehabilitation
 Reference documents in [`docs/`](docs):
 - [Phase 0 Project Report](docs/Phase%200_Description.pdf) — system overview, tools, team, and code style
 - [Phase 1 System Design](docs/Phase_1_System_Design.pdf) — architecture, ER diagram, data dictionary, APIs, and RBAC
+- [Phase 1 Design Addendum: CDSS Fracture Detection](docs/Phase_1_Design_Changes_CDSS.md) — YOLOv8s detection contract, `cdss_result`/`annotation` schema changes, and FracAtlas split notes
 - [Phase 2 Runbook](docs/Runbook%20Orthopedic%20and%20Rehabilitation%20System%20%28Phase%202%29.md) — setup, run instructions, and 70 Normal/Edge test cases
 
 ---
@@ -58,7 +59,7 @@ Browser traffic enters through a single Nginx reverse proxy, which routes UI req
 | **Backend API** | Python 3.12, Flask, SQLAlchemy ORM, Alembic, Flask-JWT-Extended, bcrypt | Business rules, JWT authentication, RBAC, audit logging, and FHIR R4 mapping |
 | **Database** | PostgreSQL 16 (`btree_gist`) | Stores users, clinical records, schedules, billing, and append-only audit logs |
 | **Terminology & standards** | HL7 FHIR R4, WHO ICD-10 (2019 English) | Standard clinical data exchange and 679 orthopedic diagnosis codes |
-| **DICOM & AI *(Phase 3)*** | Orthanc (PACS / DICOMweb), OHIF Viewer, PyTorch, PyDICOM, SimpleITK | DICOM storage, 2D/MPR/3D viewing, and AI scan analysis |
+| **DICOM & AI *(Phase 3)*** | Orthanc (PACS / DICOMweb), OHIF Viewer, Ultralytics YOLOv8s (PyTorch), PyDICOM, SimpleITK | DICOM storage, 2D/MPR/3D viewing, and AI fracture detection |
 | **DevOps & testing** | Docker Compose, GitHub Actions, Pytest, Jest | Containerized setup, CI checks, and V-Model automated testing |
 
 ### Repository structure
@@ -70,7 +71,7 @@ Browser traffic enters through a single Nginx reverse proxy, which routes UI req
 │   └── pull_request_template.md
 ├── backend/                      # Flask REST API, FHIR R4 module, Alembic migrations, tests
 │   ├── app/                      # api/v1, auth, fhir, models, schemas, services, utils
-│   ├── migrations/               # Alembic database revisions (0001_phase2, 0002_imaging_integrity)
+│   ├── migrations/               # Alembic database revisions (0001_phase2, 0002_imaging_integrity, 0003_cdss_detections)
 │   ├── scripts/                  # seed.py, load_icd10.py, demo_token.py
 │   └── tests/                    # unit, f01_f08, and PostgreSQL integration suites
 ├── frontend/                     # React + TypeScript clinic web application
@@ -251,6 +252,7 @@ The PostgreSQL database contains **17 application tables** (plus `alembic_versio
 - **No double booking:** a PostgreSQL `btree_gist` exclusion constraint (`appointment_staff_no_overlap`) blocks overlapping `booked` slots `[start_time, end_time)` for the same staff member, even in raw SQL.
 - **Immutable audit log:** database triggers block `UPDATE`, `DELETE`, and `TRUNCATE` on `audit_log`. Clinical text is never written to `audit_log`.
 - **DICOM separation:** raw DICOM files are stored in Orthanc (Phase 3); the `scan` table stores only `study_uid` and `orthanc_id`.
+- **CDSS fracture detections & copy-on-accept annotations:** `cdss_result` stores normalized bounding boxes in `detections` (`JSONB` array), optional source `image_width` / `image_height`, and `confidence` as the maximum box confidence (`NULL` when no boxes are detected). AI boxes are never inserted directly into `annotation`; accepting a result copies each box into `annotation` with `type = 'bbox'` and `created_by` set to the reviewing clinician.
 
 ### Entity-relationship diagram
 
@@ -296,7 +298,7 @@ erDiagram
 | `treatment_plan` | `CarePlan` | Rehabilitation title, goal, period, status |
 | `rehab_session` | `Procedure`, `Observation` | Completed therapy session, pain score (`0–10`), range of motion (`deg`) |
 | `scan` | `ImagingStudy` | DICOM Study UID (`urn:dicom:uid`), modality, body part, study date |
-| `cdss_result` | `DiagnosticReport` | AI finding and clinician review status (patients see `accepted`/`final` only) |
+| `cdss_result` | `DiagnosticReport` | AI finding, conclusion text, and clinician review status (`pending` → `preliminary`, `accepted` → `final`, `rejected` → `entered-in-error`; patients see `accepted`/`final` only; bounding boxes are omitted from FHIR) |
 | `invoice`, `invoice_item` | `Invoice` | Line-item price snapshots, total amount, billing status |
 | `payment` | `PaymentNotice` | Payment amount, method, status, timestamp |
 
@@ -311,7 +313,7 @@ All endpoints live under **`/api/v1`**. Role legend: **`A`** = Admin, **`S`** = 
 - **Authentication:** send `Authorization: Bearer <access_token>` on all endpoints except `/auth/register`, `/auth/login`, `/auth/refresh` (uses the `HttpOnly` `refresh_token_cookie`), and `/health`.
 - **Pagination:** list endpoints accept `?page=` and `?page_size=` (returning `{"items": [...], "page", "page_size", "total"}`) or return a JSON array when unpaged.
 - **Money & dates:** currency values are decimal strings in **EGP** (for example `"300.00"`). Dates use `YYYY-MM-DD`; timestamps use ISO-8601 UTC.
-- **Error format:** REST errors return `{"error": {"code": "...", "message": "...", "details": [...]}}` with status codes `400`, `401`, `403`, `404`, `409`, `422`, or `429`. FHIR endpoints return `application/fhir+json` `OperationOutcome` resources.
+- **Error format:** REST errors return `{"error": {"code": "...", "message": "...", "details": [...]}}` with status codes `400`, `401`, `403`, `404`, `409`, `422`, `429`, or `503`. FHIR endpoints return `application/fhir+json` `OperationOutcome` resources.
 
 ### Phase 2 REST endpoints (`/api/v1`)
 
@@ -367,11 +369,49 @@ Send `Accept: application/fhir+json` (and `Content-Type: application/fhir+json` 
 | `GET /fhir/:ResourceType/:id` | Read one mapped FHIR resource (`13` supported resource types) | A, S, P (own) |
 | `POST /fhir/:ResourceType` | Create `Appointment`, `Encounter`, `MedicationRequest`, `CarePlan`, `Procedure`, or `Observation` | S |
 
-### Planned Phase 3 imaging & CDSS endpoints (`/api/v1`)
+### CDSS fracture detection endpoints (`/api/v1`)
 
-Defined in [Phase 1 System Design (Table 4)](docs/Phase_1_System_Design.pdf) for Phase 3 delivery:
+| Method & path | Description | Roles |
+| --- | --- | --- |
+| `POST /scans/:id/analyze` | Trigger CDSS fracture detection on a scan and store a `pending` result (`201`, `404`, `422`, `503`) | S |
+| `GET /scans/:id/cdss-result` | Read the latest CDSS result for a scan (patients receive `accepted` results only; `404` otherwise) | S, P (own) |
+| `PATCH /cdss-results/:id/review` | Accept or reject a pending result (`{"review_status": "accepted" \| "rejected"}`); accepting copies boxes to `annotation` (`409` on conflicting re-review) | S |
+| `GET /cdss-results/:id/image?overlay=0\|1` | Stream the authenticated Orthanc instance preview (`overlay=0`) or pre-rendered overlay PNG (`overlay=1`) | S, P (own, accepted) |
+
+#### CDSS service contract & normalized box coordinate convention
+
+`POST /scans/:id/analyze` forwards `{"scan_id", "orthanc_id"}` to the external CDSS inference service (`POST {CDSS_URL}/analyze`), which returns:
+
+```json
+{
+  "scan_id": 12,
+  "model_version": "ortho-det-v1.0",
+  "finding": "Possible fracture (2 regions)",
+  "confidence": 0.87,
+  "detections": [
+    {"label": "fracture", "confidence": 0.87, "x": 0.41, "y": 0.52, "w": 0.12, "h": 0.09},
+    {"label": "fracture", "confidence": 0.55, "x": 0.60, "y": 0.30, "w": 0.08, "h": 0.07}
+  ],
+  "image_width": 640,
+  "image_height": 640,
+  "report_text": "AI-assisted result, requires clinician review. ...",
+  "overlay_path": "cdss/overlays/12_ortho-det-v1.0.png"
+}
+```
+
+- **Normalized bounding-box coordinates (`0` to `1`):** in every detection object (and copied `bbox` annotation), `x` and `y` are the **top-left corner** of the box and `w` and `h` are its **width and height**, all expressed as fractions of the image width and height. The origin `(0, 0)` is the top-left corner of the image with `y` pointing downward (`0 <= x <= 1`, `0 <= y <= 1`, `0 < w <= 1`, `0 < h <= 1`, `x + w <= 1`, `y + h <= 1`). Pixel coordinates at any display or source size `(W, H)` are `(x * W, y * H, w * W, h * H)`.
+- **Finding and confidence states (two states only):**
+  - `N >= 1` detections above the service's `config.json` confidence threshold: `finding` must be `"Possible fracture (1 region)"` or `"Possible fracture (N regions)"` and `confidence` must equal the maximum detection confidence.
+  - `0` detections: `finding` must be `"No fracture detected"`, `confidence` must be `null` (rendered without any percentage in the UI), and the default report line is `"No fracture detected by AI. This does not exclude a fracture."`
+  - Unreadable or unsupported scans return HTTP `422` from the CDSS service and do not create a `cdss_result` row; unreachable/malformed CDSS responses return HTTP `503`. There is no `"Inconclusive"` state.
+- **Clinician review & copy-on-accept:** `reviewed_by` is always taken from the clinician's JWT. Accepting a result atomically copies each box into `annotation` with `type = "bbox"`, `created_by = reviewed_by`, and normalized box metadata (`source = "cdss"`, `result_id`, `model_version`). Rejecting copies nothing.
+- **Overlay image naming & access:** any `overlay_path` field returned by the CDSS service is ignored and not persisted. `GET /cdss-results/:id/image?overlay=1` rebuilds the filename from the stored row as `{scan_id}_{model_version}.png` inside `CDSS_OVERLAY_DIR` (bump `model_version` whenever weights or thresholds change). Images are never served as static files and apply the same ownership/acceptance rules as `GET /scans/:id/cdss-result`.
+- **FHIR boundary:** HL7 FHIR R4 `DiagnosticReport` exposes the review status and conclusion text only; bounding-box coordinates are not included in FHIR responses.
+
+### Remaining planned Phase 3 imaging endpoints (`/api/v1`)
+
+Defined in [Phase 1 System Design (Table 4)](docs/Phase_1_System_Design.pdf) for F16, F21, and B2:
 - `POST /scans`, `GET /scans?patient_id=`, `GET /scans/:id/viewer-token`
-- `POST /scans/:id/analyze`, `GET /scans/:id/cdss-result`, `PATCH /cdss-results/:id/review`
 - `GET /scans/:id/annotations`, `POST /scans/:id/annotations`
 
 ---

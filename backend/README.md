@@ -6,7 +6,7 @@ Unified Flask + SQLAlchemy ORM backend for Phase 2 (F01–F14 & B1) and Phase 3 
 
 | Area | Details |
 | --- | --- |
-| Schema & migrations (F13) | 17-table PostgreSQL Declarative ORM schema (`app/models/`), baseline Phase 2 revision (`migrations/versions/0001_phase2.py`) with `btree_gist` appointment overlap exclusion and append-only `audit_log` trigger, plus imaging/CDSS integrity constraints (`migrations/versions/0002_imaging_integrity.py`). |
+| Schema & migrations (F13) | 17-table PostgreSQL Declarative ORM schema (`app/models/`), baseline Phase 2 revision (`migrations/versions/0001_phase2.py`) with `btree_gist` appointment overlap exclusion and append-only `audit_log` trigger, imaging/CDSS integrity constraints (`migrations/versions/0002_imaging_integrity.py`), and fracture-detection `detections` / `image_width` / `image_height` + `bbox` annotation support (`migrations/versions/0003_cdss_detections.py`). |
 | Auth, RBAC & accounts (F01–F03) | Patient registration, JWT access + HttpOnly refresh-cookie login/refresh/logout (`/api/v1/auth/*`), role/ownership guards, and admin user management (`/api/v1/users`). |
 | Profiles & scheduling (F04, F05) | Patient and clinical staff directories (`/api/v1/patients`, `/api/v1/staff`), clinician availability (`/api/v1/staff/<id>/availability`), and half-open interval appointment booking, rescheduling, and cancellation (`/api/v1/appointments`). |
 | Clinical EMR & rehab (F06–F08) | Medical visit records (`/api/v1/records`, `/api/v1/patients/<id>/records`), prescriptions (`/api/v1/records/<id>/prescriptions`, `/api/v1/patients/<id>/prescriptions`), rehabilitation treatment plans (`/api/v1/treatment-plans`), and rehab session logging (`/api/v1/treatment-plans/<id>/sessions`). |
@@ -14,7 +14,7 @@ Unified Flask + SQLAlchemy ORM backend for Phase 2 (F01–F14 & B1) and Phase 3 
 | Reporting & analytics (F11) | Date-filtered system, patient, and financial reports (`GET /api/v1/reports/system`, `/patients`, `/financial`). |
 | ICD-10 coding (B1) | Catalogue lookup (`GET /api/v1/icd10?q=`), diagnosis and invoice coding, and diagnosis breakdown in patient reports. |
 | HL7 FHIR R4 (F14) | Capability statement (`GET /api/v1/fhir/metadata`), search (`GET /api/v1/fhir/<ResourceType>`), read (`GET /api/v1/fhir/<ResourceType>/<id>`), create (`POST /api/v1/fhir/<ResourceType>`), and `OperationOutcome` errors across all 13 mapped resources. |
-| Imaging persistence (Phase 3 adapter) | Transactional study, CDSS result, review, and annotation persistence helpers (`app/services/imaging.py`) for Phase 3 Orthanc/CDSS integration. |
+| Imaging & CDSS (F23 + persistence adapter) | Fracture-detection analysis, clinician review (atomic copy-on-accept to `bbox` annotations), and authenticated Orthanc/overlay image streaming (`app/api/v1/cdss.py`, `app/services/cdss_client.py`, `app/services/imaging.py`). |
 
 ## Backend checks
 

@@ -20,6 +20,7 @@ from sqlalchemy import (
     String,
     Text,
     func,
+    text,
 )
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column, relationship
@@ -38,6 +39,7 @@ class AnnotationType(str, Enum):
     length = "length"
     angle = "angle"
     note = "note"
+    bbox = "bbox"
 
 
 class ReviewStatus(str, Enum):
@@ -115,6 +117,11 @@ class CdssResult(Base):
             "(review_status IN ('accepted', 'rejected') AND reviewed_by IS NOT NULL)",
             name="cdss_review_has_reviewer",
         ),
+        CheckConstraint(
+            "(image_width IS NULL AND image_height IS NULL) OR "
+            "(image_width > 0 AND image_height > 0)",
+            name="cdss_image_dimensions_positive",
+        ),
     )
 
     result_id: Mapped[int] = mapped_column(Integer, Identity(), primary_key=True)
@@ -127,6 +134,14 @@ class CdssResult(Base):
     model_version: Mapped[str] = mapped_column(String(50), nullable=False)
     finding: Mapped[str | None] = mapped_column(String(150), nullable=True)
     confidence: Mapped[float | None] = mapped_column(Float(precision=24), nullable=True)
+    detections: Mapped[list[dict[str, Any]]] = mapped_column(
+        JSON().with_variant(JSONB(), "postgresql"),
+        nullable=False,
+        default=list,
+        server_default=text("'[]'"),
+    )
+    image_width: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    image_height: Mapped[int | None] = mapped_column(Integer, nullable=True)
     report_text: Mapped[str | None] = mapped_column(Text, nullable=True)
     review_status: Mapped[ReviewStatus] = mapped_column(
         SqlEnum(

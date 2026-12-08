@@ -226,6 +226,13 @@ export const imagingApi = {
   getCdssResult: (scanId: number) => apiClient.get<CdssResult>(`/scans/${scanId}/cdss-result`),
   reviewCdssResult: (resultId: number, review_status: 'accepted' | 'rejected') =>
     apiClient.patch<CdssResult>(`/cdss-results/${resultId}/review`, { review_status }),
+  cdssImageUrl: (resultId: number, overlay: 0 | 1 = 0) =>
+    `/cdss-results/${resultId}/image?overlay=${overlay}`,
+  fetchCdssImageBlob: (resultId: number, overlay: 0 | 1 = 0) =>
+    apiClient.get<Blob>(`/cdss-results/${resultId}/image`, {
+      params: { overlay },
+      responseType: 'blob',
+    }),
   listAnnotations: (scanId: number) =>
     apiClient.get<ScanAnnotation[]>(`/scans/${scanId}/annotations`),
   saveAnnotation: (

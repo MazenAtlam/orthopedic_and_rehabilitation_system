@@ -123,12 +123,24 @@ export interface Scan {
   uploaded_at: string;
 }
 
+export interface Detection {
+  label: 'fracture';
+  confidence: number;
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+}
+
 export interface CdssResult {
   result_id: number;
   scan_id: number;
   model_version: string;
   finding: string | null;
   confidence: number | null;
+  detections: Detection[];
+  image_width: number | null;
+  image_height: number | null;
   report_text: string | null;
   review_status: 'pending' | 'accepted' | 'rejected';
   reviewed_by?: number | null;
@@ -139,7 +151,7 @@ export interface ScanAnnotation {
   annotation_id: number;
   scan_id: number;
   created_by: number;
-  type: 'arrow' | 'length' | 'angle' | 'note';
+  type: 'arrow' | 'length' | 'angle' | 'note' | 'bbox';
   data: Record<string, unknown>;
   note: string | null;
   created_at: string;

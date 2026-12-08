@@ -1,13 +1,17 @@
 """PostgreSQL write functions for the team PACS, CDSS and annotation adapters."""
 
+from __future__ import annotations
+
+import math
 import re
 from collections.abc import Mapping
 from decimal import Decimal
 from typing import Any
 
 import simplejson
-from sqlalchemy import Text, cast, literal, select, update
-from sqlalchemy.dialects.postgresql import JSONB, insert
+from sqlalchemy import JSON, Text, cast, insert, literal, select, update
+from sqlalchemy.dialects.postgresql import JSONB
+from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.engine import Connection
 
 from app.models import (
@@ -25,7 +29,114 @@ from app.models import (
 from app.utils.common import ApiError, as_date, as_int, as_text, audit, clean_row
 
 UID = re.compile(r"(?:0|[1-9][0-9]*)(?:\.(?:0|[1-9][0-9]*))+")
-ANNOTATION_TYPES = ("arrow", "length", "angle", "note")
+MODEL_VERSION_RE = re.compile(r"^[A-Za-z0-9.-]{1,50}$")
+ANNOTATION_TYPES = ("arrow", "length", "angle", "note", "bbox")
+DETECTION_KEYS = frozenset({"label", "confidence", "x", "y", "w", "h"})
+BBOX_REQUIRED_KEYS = frozenset({"x", "y", "w", "h"})
+MAX_DETECTIONS = 100
+FLOAT_TOL = 1e-6
+JSON_VARIANT = JSON().with_variant(JSONB(), "postgresql")
+
+
+def _json_value(connection: Connection, data: Any) -> Any:
+    """Encode a JSON payload deterministically for PostgreSQL JSONB or SQLite JSON."""
+    encoded = simplejson.dumps(
+        data, allow_nan=False, use_decimal=True, ensure_ascii=False
+    )
+    if connection.dialect.name == "postgresql":
+        return cast(literal(encoded, type_=Text()), JSONB)
+    return simplejson.loads(encoded)
+
+
+def _as_unit_float(value: Any, name: str, *, positive: bool = False) -> float:
+    if type(value) not in (int, float, Decimal):
+        raise ApiError(422, "value", f"{name} must be a finite number from 0 to 1.")
+    if isinstance(value, Decimal):
+        if not value.is_finite():
+            raise ApiError(422, "value", f"{name} must be a finite number from 0 to 1.")
+        number = float(value)
+    else:
+        number = float(value)
+    if not math.isfinite(number):
+        raise ApiError(422, "value", f"{name} must be a finite number from 0 to 1.")
+    if positive:
+        if not 0 < number <= 1:
+            raise ApiError(
+                422, "value", f"{name} must be greater than 0 and at most 1."
+            )
+    elif not 0 <= number <= 1:
+        raise ApiError(422, "value", f"{name} must be a number from 0 to 1.")
+    return number
+
+
+def _validate_bbox_coords(item: Mapping[str, Any], prefix: str = "box") -> dict[str, float]:
+    x = _as_unit_float(item.get("x"), f"{prefix}.x")
+    y = _as_unit_float(item.get("y"), f"{prefix}.y")
+    w = _as_unit_float(item.get("w"), f"{prefix}.w", positive=True)
+    h = _as_unit_float(item.get("h"), f"{prefix}.h", positive=True)
+    if x + w > 1.0 + FLOAT_TOL:
+        raise ApiError(422, "value", f"{prefix}.x + {prefix}.w must not exceed 1.")
+    if y + h > 1.0 + FLOAT_TOL:
+        raise ApiError(422, "value", f"{prefix}.y + {prefix}.h must not exceed 1.")
+    return {"x": x, "y": y, "w": w, "h": h}
+
+
+def _expected_finding(count: int) -> str:
+    if count == 0:
+        return "No fracture detected"
+    noun = "region" if count == 1 else "regions"
+    return f"Possible fracture ({count} {noun})"
+
+
+def _validate_detections(raw: Any) -> list[dict[str, Any]]:
+    if raw is None:
+        raw = []
+    if not isinstance(raw, list):
+        raise ApiError(422, "value", "detections must be a JSON array.")
+    if len(raw) > MAX_DETECTIONS:
+        raise ApiError(
+            422, "value", f"detections must contain at most {MAX_DETECTIONS} boxes."
+        )
+    cleaned: list[dict[str, Any]] = []
+    for index, item in enumerate(raw):
+        prefix = f"detections[{index}]"
+        if not isinstance(item, Mapping):
+            raise ApiError(422, "value", f"{prefix} must be a JSON object.")
+        if set(item.keys()) != DETECTION_KEYS:
+            raise ApiError(
+                422,
+                "value",
+                f"{prefix} must contain exactly label, confidence, x, y, w, and h.",
+            )
+        label = item.get("label")
+        if label != "fracture":
+            raise ApiError(422, "value", f"{prefix}.label must be 'fracture'.")
+        conf = _as_unit_float(item.get("confidence"), f"{prefix}.confidence")
+        coords = _validate_bbox_coords(item, prefix)
+        cleaned.append(
+            {
+                "label": "fracture",
+                "confidence": conf,
+                **coords,
+            }
+        )
+    return cleaned
+
+
+def _validate_dimensions(
+    raw_width: Any, raw_height: Any
+) -> tuple[int | None, int | None]:
+    if raw_width is None and raw_height is None:
+        return None, None
+    if raw_width is None or raw_height is None:
+        raise ApiError(
+            422,
+            "value",
+            "image_width and image_height must be provided together.",
+        )
+    width = as_int(raw_width, "image_width", maximum=65535)
+    height = as_int(raw_height, "image_height", maximum=65535)
+    return width, height
 
 
 def staff_identity(connection: Connection, actor_user_id: int) -> int:
@@ -91,19 +202,38 @@ def register_study(
             as_date(study_date, "study_date") if study_date is not None else None
         ),
     }
-    row = (
-        connection.execute(
-            insert(Scan)
-            .values(
-                **values,
-                uploaded_by=uploader,
+    if connection.dialect.name == "postgresql":
+        row = (
+            connection.execute(
+                pg_insert(Scan)
+                .values(
+                    **values,
+                    uploaded_by=uploader,
+                )
+                .on_conflict_do_nothing(index_elements=[Scan.study_uid])
+                .returning(Scan.__table__)
             )
-            .on_conflict_do_nothing(index_elements=[Scan.study_uid])
-            .returning(Scan.__table__)
+            .mappings()
+            .one_or_none()
         )
-        .mappings()
-        .one_or_none()
-    )
+    else:
+        existing_row = (
+            connection.execute(select(Scan.__table__).where(Scan.study_uid == study_uid))
+            .mappings()
+            .one_or_none()
+        )
+        if existing_row is None:
+            row = (
+                connection.execute(
+                    insert(Scan)
+                    .values(**values, uploaded_by=uploader)
+                    .returning(Scan.__table__)
+                )
+                .mappings()
+                .one()
+            )
+        else:
+            row = None
 
     if row is not None:
         cleaned = clean_row(row)
@@ -141,28 +271,68 @@ def record_cdss_result(
 ) -> dict[str, Any]:
     staff_identity(connection, actor_user_id)
     scan_id = existing_scan(connection, scan_id)
-    confidence = payload.get("confidence")
-    if confidence is not None:
-        if (
-            type(confidence) not in (int, float, Decimal)
-            or (isinstance(confidence, Decimal) and not confidence.is_finite())
-            or not 0 <= confidence <= 1
-        ):
-            raise ApiError(422, "value", "confidence must be a number from 0 to 1.")
-        confidence = float(confidence)
+
+    model_version = as_text(
+        payload.get("model_version"), "model_version", maximum=50
+    )
+    if not MODEL_VERSION_RE.fullmatch(model_version):
+        raise ApiError(
+            422,
+            "value",
+            "model_version may contain only letters, digits, dots, and hyphens.",
+        )
+
+    detections = _validate_detections(payload.get("detections"))
+    image_width, image_height = _validate_dimensions(
+        payload.get("image_width"), payload.get("image_height")
+    )
+
+    raw_confidence = payload.get("confidence")
+    confidence: float | None
+    if not detections:
+        if raw_confidence is not None:
+            raise ApiError(
+                422,
+                "value",
+                "confidence must be null when detections is empty.",
+            )
+        confidence = None
+    else:
+        if raw_confidence is None:
+            raise ApiError(
+                422,
+                "value",
+                "confidence is required when detections are present.",
+            )
+        confidence = _as_unit_float(raw_confidence, "confidence")
+        max_conf = max(box["confidence"] for box in detections)
+        if abs(confidence - max_conf) > FLOAT_TOL:
+            raise ApiError(
+                422,
+                "value",
+                "confidence must equal the maximum detection confidence.",
+            )
+
+    finding = as_text(payload.get("finding"), "finding", maximum=150)
+    expected = _expected_finding(len(detections))
+    if finding != expected:
+        raise ApiError(
+            422,
+            "value",
+            f"finding must be '{expected}' for {len(detections)} detection(s).",
+        )
 
     row = clean_row(
         connection.execute(
             insert(CdssResult)
             .values(
                 scan_id=scan_id,
-                model_version=as_text(
-                    payload.get("model_version"), "model_version", maximum=50
-                ),
-                finding=as_text(
-                    payload.get("finding"), "finding", maximum=150, optional=True
-                ),
+                model_version=model_version,
+                finding=finding,
                 confidence=confidence,
+                detections=_json_value(connection, detections),
+                image_width=image_width,
+                image_height=image_height,
                 report_text=as_text(
                     payload.get("report_text"),
                     "report_text",
@@ -194,11 +364,10 @@ def review_cdss_result(
         raise ApiError(422, "value", "decision must be accepted or rejected.")
 
     query = CdssResult.result_id == result_id
-    raw_row = (
-        connection.execute(select(CdssResult.__table__).where(query).with_for_update())
-        .mappings()
-        .one_or_none()
-    )
+    stmt = select(CdssResult.__table__).where(query)
+    if connection.dialect.name == "postgresql":
+        stmt = stmt.with_for_update()
+    raw_row = connection.execute(stmt).mappings().one_or_none()
     if raw_row is None:
         raise ApiError(404, "not-found", "Result not found.")
     row = clean_row(raw_row)
@@ -220,6 +389,30 @@ def review_cdss_result(
         .mappings()
         .one()
     )
+
+    if decision == "accepted":
+        boxes = updated.get("detections") or []
+        for box in boxes:
+            annotation_data = {
+                "x": box["x"],
+                "y": box["y"],
+                "w": box["w"],
+                "h": box["h"],
+                "label": box["label"],
+                "confidence": box["confidence"],
+                "source": "cdss",
+                "result_id": result_id,
+                "model_version": updated["model_version"],
+            }
+            connection.execute(
+                insert(Annotation).values(
+                    scan_id=updated["scan_id"],
+                    created_by=reviewer,
+                    type=AnnotationType.bbox,
+                    data=_json_value(connection, annotation_data),
+                )
+            )
+
     audit(
         connection,
         f"imaging.result.{decision}",
@@ -236,10 +429,20 @@ def record_annotation(
     scan_id = existing_scan(connection, scan_id)
     kind = payload.get("type")
     if kind not in ANNOTATION_TYPES:
-        raise ApiError(422, "value", "type must be arrow, length, angle or note.")
+        raise ApiError(
+            422, "value", "type must be arrow, length, angle, note or bbox."
+        )
     data = payload.get("data")
     if not isinstance(data, dict):
         raise ApiError(422, "value", "data must be a JSON object.")
+    if kind == "bbox":
+        if not BBOX_REQUIRED_KEYS.issubset(data.keys()):
+            raise ApiError(
+                422, "value", "bbox annotation data must include x, y, w, and h."
+            )
+        _validate_bbox_coords(data, "data")
+        if "confidence" in data and data["confidence"] is not None:
+            _as_unit_float(data["confidence"], "data.confidence")
     try:
         encoded = simplejson.dumps(
             data, allow_nan=False, use_decimal=True, ensure_ascii=False
@@ -251,6 +454,11 @@ def record_annotation(
             422, "value", "data must contain valid JSON up to 64 KiB."
         ) from None
 
+    stored_data: Any = (
+        cast(literal(encoded, type_=Text()), JSONB)
+        if connection.dialect.name == "postgresql"
+        else simplejson.loads(encoded)
+    )
     row = clean_row(
         connection.execute(
             insert(Annotation)
@@ -258,7 +466,7 @@ def record_annotation(
                 scan_id=scan_id,
                 created_by=author,
                 type=AnnotationType(kind),
-                data=cast(literal(encoded, type_=Text()), JSONB),
+                data=stored_data,
                 note=as_text(payload.get("note"), "note", maximum=2000, optional=True),
             )
             .returning(Annotation.__table__)
