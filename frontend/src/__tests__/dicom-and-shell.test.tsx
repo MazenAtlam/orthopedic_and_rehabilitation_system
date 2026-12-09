@@ -216,7 +216,9 @@ describe('AppShell navigation & DicomViewerPage workstation', () => {
           }),
         );
       }
-      return Promise.resolve(ok({ resourceType: 'Bundle', type: 'searchset', total: 0, entry: [] }));
+      return Promise.resolve(
+        ok({ resourceType: 'Bundle', type: 'searchset', total: 0, entry: [] }),
+      );
     });
 
     const pendingResult: CdssResult = {
@@ -284,7 +286,9 @@ describe('AppShell navigation & DicomViewerPage workstation', () => {
           }),
         );
       }
-      return Promise.resolve(ok({ resourceType: 'Bundle', type: 'searchset', total: 0, entry: [] }));
+      return Promise.resolve(
+        ok({ resourceType: 'Bundle', type: 'searchset', total: 0, entry: [] }),
+      );
     });
 
     const normalAccepted: CdssResult = {
@@ -319,6 +323,8 @@ describe('AppShell navigation & DicomViewerPage workstation', () => {
     expect(screen.queryByTestId('cdss-confidence-badge')).not.toBeInTheDocument();
     expect(screen.queryByText(/0%|100%/)).not.toBeInTheDocument();
     expect(screen.queryByTestId('cdss-review-actions')).not.toBeInTheDocument();
-    expect(screen.queryByRole('button', { name: /Run AI Fracture Analysis/i })).not.toBeInTheDocument();
+    expect(
+      screen.queryByRole('button', { name: /Run AI Fracture Analysis/i }),
+    ).not.toBeInTheDocument();
   });
 });

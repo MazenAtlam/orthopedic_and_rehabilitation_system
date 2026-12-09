@@ -163,7 +163,9 @@ def seed_imaging_example(connection: Any) -> bool:
             "finding": "No fracture detected",
             "confidence": None,
             "detections": [],
-            "report_text": "No fracture detected by AI. This does not exclude a fracture.",
+            "report_text": (
+                "No fracture detected by AI. This does not exclude a fracture."
+            ),
         },
     )
     record_annotation(

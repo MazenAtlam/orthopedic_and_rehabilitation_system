@@ -35,8 +35,8 @@ def _serialize_result(row: dict[str, Any]) -> dict[str, Any]:
     if isinstance(created, datetime):
         if created.tzinfo is None:
             created = created.replace(tzinfo=timezone.utc)
-        created_iso: Any = created.astimezone(timezone.utc).isoformat().replace(
-            "+00:00", "Z"
+        created_iso: Any = (
+            created.astimezone(timezone.utc).isoformat().replace("+00:00", "Z")
         )
     else:
         created_iso = created
@@ -126,7 +126,7 @@ def get_scan_cdss_result(scan_id: int) -> Response:
 @cdss_bp.patch("/cdss-results/<int:result_id>/review")
 @require_clinical_staff()
 def review_cdss_result_route(result_id: int) -> Response:
-    """Accept or reject a pending CDSS result; accepted results copy boxes to annotations."""
+    """Accept or reject a pending CDSS result (accept copies boxes to annotation)."""
     actor = current_actor()
     payload = body()
     if "reviewed_by" in payload:
@@ -137,9 +137,7 @@ def review_cdss_result_route(result_id: int) -> Response:
         )
     decision = payload.get("review_status")
     if not isinstance(decision, str):
-        raise ApiError(
-            422, "value", "review_status must be 'accepted' or 'rejected'."
-        )
+        raise ApiError(422, "value", "review_status must be 'accepted' or 'rejected'.")
 
     with db.engine.begin() as connection:
         updated = review_cdss_result(connection, actor.user_id, result_id, decision)
@@ -150,7 +148,7 @@ def review_cdss_result_route(result_id: int) -> Response:
 @cdss_bp.get("/cdss-results/<int:result_id>/image")
 @require_patient_or_staff()
 def get_cdss_result_image(result_id: int) -> Response:
-    """Stream either the clean Orthanc preview (overlay=0) or annotated PNG (overlay=1)."""
+    """Stream the Orthanc preview (overlay=0) or annotated PNG (overlay=1)."""
     actor = current_actor()
     overlay_arg = request.args.get("overlay", "0")
     if overlay_arg not in ("0", "1"):

@@ -69,7 +69,9 @@ def _as_unit_float(value: Any, name: str, *, positive: bool = False) -> float:
     return number
 
 
-def _validate_bbox_coords(item: Mapping[str, Any], prefix: str = "box") -> dict[str, float]:
+def _validate_bbox_coords(
+    item: Mapping[str, Any], prefix: str = "box"
+) -> dict[str, float]:
     x = _as_unit_float(item.get("x"), f"{prefix}.x")
     y = _as_unit_float(item.get("y"), f"{prefix}.y")
     w = _as_unit_float(item.get("w"), f"{prefix}.w", positive=True)
@@ -218,7 +220,9 @@ def register_study(
         )
     else:
         existing_row = (
-            connection.execute(select(Scan.__table__).where(Scan.study_uid == study_uid))
+            connection.execute(
+                select(Scan.__table__).where(Scan.study_uid == study_uid)
+            )
             .mappings()
             .one_or_none()
         )
@@ -272,9 +276,7 @@ def record_cdss_result(
     staff_identity(connection, actor_user_id)
     scan_id = existing_scan(connection, scan_id)
 
-    model_version = as_text(
-        payload.get("model_version"), "model_version", maximum=50
-    )
+    model_version = as_text(payload.get("model_version"), "model_version", maximum=50)
     if not MODEL_VERSION_RE.fullmatch(model_version):
         raise ApiError(
             422,
@@ -429,9 +431,7 @@ def record_annotation(
     scan_id = existing_scan(connection, scan_id)
     kind = payload.get("type")
     if kind not in ANNOTATION_TYPES:
-        raise ApiError(
-            422, "value", "type must be arrow, length, angle, note or bbox."
-        )
+        raise ApiError(422, "value", "type must be arrow, length, angle, note or bbox.")
     data = payload.get("data")
     if not isinstance(data, dict):
         raise ApiError(422, "value", "data must be a JSON object.")

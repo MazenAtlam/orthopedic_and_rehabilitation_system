@@ -89,13 +89,7 @@ export const DetectionOverlay: React.FC<DetectionOverlayProps> = ({
     const rect = target?.getBoundingClientRect();
     const width = rect && rect.width > 0 ? rect.width : fallbackWidth;
     const height = rect && rect.height > 0 ? rect.height : fallbackHeight;
-    drawDetectionBoxes(
-      canvas,
-      detections,
-      width,
-      height,
-      showBoxes && !usingBakedOverlay,
-    );
+    drawDetectionBoxes(canvas, detections, width, height, showBoxes && !usingBakedOverlay);
   }, [detections, fallbackHeight, fallbackWidth, showBoxes, usingBakedOverlay]);
 
   useEffect(() => {

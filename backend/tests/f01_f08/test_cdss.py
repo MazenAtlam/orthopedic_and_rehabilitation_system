@@ -316,7 +316,9 @@ def test_cdss_routes_analyze_visibility_review_and_fhir(
     admin_hdr = auth_headers(client, seed.admin_email)
 
     # Mock urllib inside cdss_client so overlay_path stripping is exercised too
-    def fake_urlopen(req: urllib.request.Request, timeout: int = 30) -> _FakeHttpResponse:
+    def fake_urlopen(
+        req: urllib.request.Request, timeout: int = 30
+    ) -> _FakeHttpResponse:
         sent = json.loads((req.data or b"{}").decode("utf-8"))
         assert sent == {"scan_id": scan.scan_id, "orthanc_id": "orthanc-study-abc"}
         return _FakeHttpResponse(json.dumps(TWO_BOX_RESPONSE).encode("utf-8"))
@@ -358,7 +360,7 @@ def test_cdss_routes_analyze_visibility_review_and_fhir(
     ).all()
     assert len(analyze_audits) == 1
 
-    # Staff sees pending result; owning patient gets 404 while pending; other patient 404
+    # Staff sees pending; owning patient and other patient both get 404 while pending
     staff_read = client.get(
         f"/api/v1/scans/{scan.scan_id}/cdss-result", headers=doctor_hdr
     )
@@ -457,13 +459,15 @@ def test_cdss_upstream_422_and_503_errors(
     def raise_422(req: urllib.request.Request, timeout: int = 30) -> Any:
         payload = json.dumps({"error": "Unsupported DICOM modality."}).encode("utf-8")
         raise urllib.error.HTTPError(
-            req.full_url, 422, "Unprocessable Entity", hdrs=None, fp=io.BytesIO(payload)  # type: ignore[arg-type]
+            req.full_url,
+            422,
+            "Unprocessable Entity",
+            hdrs=None,  # type: ignore[arg-type]
+            fp=io.BytesIO(payload),
         )
 
     monkeypatch.setattr(urllib.request, "urlopen", raise_422)
-    resp_422 = client.post(
-        f"/api/v1/scans/{scan.scan_id}/analyze", headers=doctor_hdr
-    )
+    resp_422 = client.post(f"/api/v1/scans/{scan.scan_id}/analyze", headers=doctor_hdr)
     err_422 = assert_error(resp_422, 422, "value")
     assert "Unsupported DICOM modality" in err_422["error"]["message"]
     assert db.session.scalar(select(func.count()).select_from(CdssResult)) == 0
@@ -472,9 +476,7 @@ def test_cdss_upstream_422_and_503_errors(
         raise urllib.error.URLError("Connection refused")
 
     monkeypatch.setattr(urllib.request, "urlopen", raise_unreachable)
-    resp_503 = client.post(
-        f"/api/v1/scans/{scan.scan_id}/analyze", headers=doctor_hdr
-    )
+    resp_503 = client.post(f"/api/v1/scans/{scan.scan_id}/analyze", headers=doctor_hdr)
     assert_error(resp_503, 503, "cdss_unavailable")
 
 
@@ -495,9 +497,7 @@ def test_cdss_image_route_orthanc_preview_and_overlay_naming(
     monkeypatch.setattr(
         cdss_routes, "analyze_study", lambda sid, oid: dict(TWO_BOX_RESPONSE)
     )
-    monkeypatch.setattr(
-        cdss_routes, "fetch_orthanc_preview", lambda oid: PNG_MAGIC
-    )
+    monkeypatch.setattr(cdss_routes, "fetch_orthanc_preview", lambda oid: PNG_MAGIC)
     # Ensure cdss_client helper itself is also covered against Orthanc JSON + PNG
     assert callable(cdss_client_mod.fetch_orthanc_preview)
 
@@ -506,7 +506,7 @@ def test_cdss_image_route_orthanc_preview_and_overlay_naming(
     ).get_json()
     result_id = created["result_id"]
 
-    # Overlay file named {scan_id}.png (the ignored overlay_path convention) must NOT match
+    # Ignored {scan_id}.png convention from overlay_path must NOT match
     (tmp_path / f"{scan.scan_id}.png").write_bytes(b"wrong-file")
     assert_error(
         client.get(
