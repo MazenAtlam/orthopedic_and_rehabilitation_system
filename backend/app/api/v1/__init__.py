@@ -6,6 +6,7 @@ api_v1 = Blueprint("api_v1", __name__, url_prefix="/api/v1")
 
 from app.api.v1.appointments import appointments_bp  # noqa: E402
 from app.api.v1.auth import auth_bp  # noqa: E402
+from app.api.v1.cdss import cdss_bp  # noqa: E402
 from app.api.v1.patients import patients_bp  # noqa: E402
 from app.api.v1.records import records_bp  # noqa: E402
 from app.api.v1.staff import staff_bp  # noqa: E402
@@ -20,6 +21,7 @@ for _blueprint in (
     appointments_bp,
     records_bp,
     treatment_plans_bp,
+    cdss_bp,
 ):
     api_v1.register_blueprint(_blueprint)
 

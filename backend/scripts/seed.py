@@ -133,11 +133,24 @@ def seed_imaging_example(connection: Any) -> bool:
         int(actor),
         scan_id,
         {
-            "model_version": "demo-fixture-v1",
+            "model_version": "demo-fixture-v1.0",
+            "finding": "Possible fracture (1 region)",
+            "confidence": 0.92,
+            "detections": [
+                {
+                    "label": "fracture",
+                    "confidence": 0.92,
+                    "x": 0.41,
+                    "y": 0.52,
+                    "w": 0.12,
+                    "h": 0.09,
+                }
+            ],
+            "image_width": 640,
+            "image_height": 640,
             "report_text": (
                 "Fictional accepted finding for the integration demonstration."
             ),
-            "confidence": 0.92,
         },
     )
     review_cdss_result(connection, int(actor), approved["result_id"], "accepted")
@@ -146,8 +159,13 @@ def seed_imaging_example(connection: Any) -> bool:
         int(actor),
         scan_id,
         {
-            "model_version": "demo-fixture-v1",
-            "report_text": "Fictional preliminary finding awaiting staff review.",
+            "model_version": "demo-fixture-v1.0",
+            "finding": "No fracture detected",
+            "confidence": None,
+            "detections": [],
+            "report_text": (
+                "No fracture detected by AI. This does not exclude a fracture."
+            ),
         },
     )
     record_annotation(

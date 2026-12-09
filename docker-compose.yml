@@ -36,11 +36,17 @@ services:
     env_file: .env
     environment:
       DATABASE_URL: postgresql+psycopg2://${POSTGRES_USER}:${POSTGRES_PASSWORD}@db:5432/${POSTGRES_DB}
+      CDSS_URL: ${CDSS_URL:-http://cdss-service:8000}
+      CDSS_OVERLAY_DIR: ${CDSS_OVERLAY_DIR:-/data/cdss/overlays}
+      ORTHANC_URL: ${ORTHANC_URL:-http://orthanc:8042}
+      ORTHANC_USER: ${ORTHANC_USER:-orthanc}
+      ORTHANC_PASSWORD: ${ORTHANC_PASSWORD:-orthanc}
     # Development server with auto-reload. Remove this line to use gunicorn (Dockerfile default).
     command: ["flask", "--app", "wsgi", "run", "--debug", "--host", "0.0.0.0", "--port", "5000"]
     volumes:
       - ./backend:/app
       - ./database/seed:/database_seed
+      - cdss_overlays:/data/cdss/overlays:ro
     ports:
       - "5000:5000"
     depends_on:
@@ -137,6 +143,7 @@ services:
     env_file: .env
     volumes:
       - ./cdss-service:/app
+      - cdss_overlays:/data/cdss/overlays
     ports:
       - "8000:8000"
     depends_on:
@@ -145,5 +152,6 @@ services:
 volumes:
   pgdata:
   orthanc_data:
+  cdss_overlays:
   frontend_node_modules:
   emr_node_modules:

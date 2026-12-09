@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { useQuery } from '@tanstack/react-query';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   ZoomIn,
   Move,
@@ -15,8 +15,11 @@ import {
   RotateCcw,
   Save,
   Contrast,
+  CheckCircle2,
+  XCircle,
+  Sparkles,
 } from 'lucide-react';
-import { fhirApi } from '../../api/endpoints';
+import { fhirApi, imagingApi } from '../../api/endpoints';
 import { usePermissions } from '../../hooks/usePermissions';
 import {
   useDicomToolStore,
@@ -24,6 +27,7 @@ import {
   type ViewLayout,
   type ImageFilter,
 } from '../../store/dicomToolStore';
+import { DetectionOverlay } from './DetectionOverlay';
 
 const WW_WL_PRESETS = [
   { name: 'Bone', ww: 2000, wl: 300 },
@@ -35,9 +39,11 @@ const WW_WL_PRESETS = [
 export const DicomViewerPage: React.FC = () => {
   const { isClinical } = usePermissions();
   const store = useDicomToolStore();
+  const queryClient = useQueryClient();
   const [isDragging, setIsDragging] = useState(false);
   const [dragStart, setDragStart] = useState({ x: 0, y: 0 });
   const [savedNotice, setSavedNotice] = useState(false);
+  const [cdssActionError, setCdssActionError] = useState<string | null>(null);
 
   const studiesQuery = useQuery({
     queryKey: ['fhir', 'ImagingStudy'],
@@ -64,6 +70,48 @@ export const DicomViewerPage: React.FC = () => {
         conclusion?: string;
       }
     | undefined;
+
+  const scanId = firstStudy?.id ? Number(firstStudy.id) : null;
+  const validScanId = scanId !== null && Number.isFinite(scanId) && scanId > 0 ? scanId : null;
+
+  const cdssQuery = useQuery({
+    queryKey: ['cdss-result', validScanId],
+    queryFn: async () => (await imagingApi.getCdssResult(validScanId!)).data,
+    enabled: validScanId !== null && typeof imagingApi?.getCdssResult === 'function',
+    retry: false,
+  });
+
+  const analyzeMutation = useMutation({
+    mutationFn: async (targetScanId: number) => (await imagingApi.analyzeScan(targetScanId)).data,
+    onSuccess: () => {
+      setCdssActionError(null);
+      queryClient.invalidateQueries({ queryKey: ['cdss-result', validScanId] });
+      queryClient.invalidateQueries({ queryKey: ['fhir', 'DiagnosticReport'] });
+    },
+    onError: () => {
+      setCdssActionError('Could not run AI fracture detection on this study.');
+    },
+  });
+
+  const reviewMutation = useMutation({
+    mutationFn: async ({
+      resultId,
+      decision,
+    }: {
+      resultId: number;
+      decision: 'accepted' | 'rejected';
+    }) => (await imagingApi.reviewCdssResult(resultId, decision)).data,
+    onSuccess: () => {
+      setCdssActionError(null);
+      queryClient.invalidateQueries({ queryKey: ['cdss-result', validScanId] });
+      queryClient.invalidateQueries({ queryKey: ['fhir', 'DiagnosticReport'] });
+    },
+    onError: () => {
+      setCdssActionError('Could not submit clinician review.');
+    },
+  });
+
+  const cdssResult = cdssQuery.data;
 
   const contrastPct = Math.max(40, Math.min(240, Math.round((2000 / store.windowWidth) * 100)));
   const brightnessPct = Math.max(40, Math.min(180, Math.round(100 + store.windowLevel / 15)));
@@ -173,17 +221,6 @@ export const DicomViewerPage: React.FC = () => {
             <ellipse cx="140" cy="136" rx="34" ry="12" fill="#475569" />
           </svg>
         </div>
-
-        {store.showCdssOverlay && planeLabel === 'AXIAL' && (
-          <div
-            style={{ left: '42%', top: '44%' }}
-            className="absolute w-16 h-12 border-2 border-rose-500 bg-rose-500/15 rounded pointer-events-none animate-pulse"
-          >
-            <span className="absolute -top-5 left-0 bg-rose-600 text-white text-[10px] font-mono px-1.5 py-0.5 rounded whitespace-nowrap">
-              CDSS ROI
-            </span>
-          </div>
-        )}
 
         {planeLabel === 'AXIAL' &&
           store.annotations.map((ann) => (
@@ -387,22 +424,124 @@ export const DicomViewerPage: React.FC = () => {
               </label>
             </div>
 
-            <div className="p-3 rounded-lg bg-slate-50 border border-slate-200 space-y-1">
-              <div className="flex justify-between items-center">
-                <span className="text-xs font-bold text-slate-900">
-                  {firstReport?.status ? `FHIR Report (${firstReport.status})` : 'Phase 3 CDSS'}
-                </span>
-                {firstStudy?.id && (
-                  <span className="text-[11px] font-mono bg-indigo-600 text-white px-1.5 py-0.5 rounded">
-                    Study #{firstStudy.id}
-                  </span>
+            {cdssResult ? (
+              <div className="space-y-3">
+                <DetectionOverlay
+                  resultId={cdssResult.result_id}
+                  detections={cdssResult.detections}
+                  showBoxes={store.showCdssOverlay}
+                />
+
+                <div className="p-3 rounded-lg bg-slate-50 border border-slate-200 space-y-1.5">
+                  <div className="flex flex-wrap justify-between items-center gap-1.5">
+                    <span className="text-xs font-bold text-slate-900">
+                      {cdssResult.finding || 'AI fracture analysis'}
+                    </span>
+                    <div className="flex items-center gap-1.5">
+                      {cdssResult.confidence !== null && (
+                        <span
+                          data-testid="cdss-confidence-badge"
+                          className="text-[11px] font-mono bg-rose-100 text-rose-800 px-1.5 py-0.5 rounded"
+                        >
+                          {Math.round(cdssResult.confidence * 100)}%
+                        </span>
+                      )}
+                      <span
+                        data-testid="cdss-review-status"
+                        className={`text-[11px] font-semibold uppercase px-1.5 py-0.5 rounded ${
+                          cdssResult.review_status === 'accepted'
+                            ? 'bg-emerald-100 text-emerald-800'
+                            : cdssResult.review_status === 'rejected'
+                              ? 'bg-slate-200 text-slate-700'
+                              : 'bg-amber-100 text-amber-800'
+                        }`}
+                      >
+                        {cdssResult.review_status}
+                      </span>
+                    </div>
+                  </div>
+                  {cdssResult.report_text && (
+                    <p className="text-xs text-slate-600">{cdssResult.report_text}</p>
+                  )}
+                  <div className="flex justify-between items-center text-[11px] text-slate-500 pt-0.5">
+                    <span>Model: {cdssResult.model_version}</span>
+                    {firstStudy?.id && (
+                      <span className="font-mono bg-indigo-600 text-white px-1.5 py-0.5 rounded">
+                        Study #{firstStudy.id}
+                      </span>
+                    )}
+                  </div>
+                </div>
+
+                {isClinical && cdssResult.review_status === 'pending' && (
+                  <div className="grid grid-cols-2 gap-2" data-testid="cdss-review-actions">
+                    <button
+                      type="button"
+                      disabled={reviewMutation.isPending}
+                      onClick={() =>
+                        reviewMutation.mutate({
+                          resultId: cdssResult.result_id,
+                          decision: 'accepted',
+                        })
+                      }
+                      className="flex items-center justify-center gap-1 bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50 text-white py-1.5 rounded-lg text-xs font-medium transition"
+                    >
+                      <CheckCircle2 className="w-3.5 h-3.5" />
+                      Accept
+                    </button>
+                    <button
+                      type="button"
+                      disabled={reviewMutation.isPending}
+                      onClick={() =>
+                        reviewMutation.mutate({
+                          resultId: cdssResult.result_id,
+                          decision: 'rejected',
+                        })
+                      }
+                      className="flex items-center justify-center gap-1 bg-rose-600 hover:bg-rose-700 disabled:opacity-50 text-white py-1.5 rounded-lg text-xs font-medium transition"
+                    >
+                      <XCircle className="w-3.5 h-3.5" />
+                      Reject
+                    </button>
+                  </div>
                 )}
               </div>
-              <p className="text-xs text-slate-600">
-                {firstReport?.conclusion ||
-                  'Live Orthanc upload and AI fracture/joint inference connect in Phase 3.'}
+            ) : (
+              <div className="p-3 rounded-lg bg-slate-50 border border-slate-200 space-y-1">
+                <div className="flex justify-between items-center">
+                  <span className="text-xs font-bold text-slate-900">
+                    {firstReport?.status ? `FHIR Report (${firstReport.status})` : 'Phase 3 CDSS'}
+                  </span>
+                  {firstStudy?.id && (
+                    <span className="text-[11px] font-mono bg-indigo-600 text-white px-1.5 py-0.5 rounded">
+                      Study #{firstStudy.id}
+                    </span>
+                  )}
+                </div>
+                <p className="text-xs text-slate-600">
+                  {firstReport?.conclusion ||
+                    'No AI fracture detection result recorded for this study yet.'}
+                </p>
+              </div>
+            )}
+
+            {cdssActionError && (
+              <p role="alert" className="text-xs text-rose-600">
+                {cdssActionError}
               </p>
-            </div>
+            )}
+
+            {isClinical && validScanId !== null && (
+              <button
+                type="button"
+                disabled={analyzeMutation.isPending}
+                onClick={() => analyzeMutation.mutate(validScanId)}
+                className="w-full flex items-center justify-center gap-1.5 bg-indigo-600 hover:bg-indigo-700 disabled:opacity-50 text-white py-2 rounded-lg text-xs font-medium transition"
+              >
+                <Sparkles className="w-3.5 h-3.5" />
+                {analyzeMutation.isPending ? 'Analyzing Study...' : 'Run AI Fracture Analysis'}
+              </button>
+            )}
 
             {isClinical && (
               <button

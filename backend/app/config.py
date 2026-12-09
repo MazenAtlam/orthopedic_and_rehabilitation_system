@@ -129,6 +129,12 @@ class BaseConfig:
     OHIF_VIEWER_URL: str = os.environ.get(
         "OHIF_VIEWER_URL", "http://localhost:8042/ohif/viewer"
     )
+    CDSS_URL: str = os.environ.get("CDSS_URL", "http://cdss-service:8000")
+    CDSS_TIMEOUT: int = _env_int("CDSS_TIMEOUT", 30)
+    CDSS_OVERLAY_DIR: str = os.environ.get("CDSS_OVERLAY_DIR", "/data/cdss/overlays")
+    ORTHANC_URL: str = os.environ.get("ORTHANC_URL", "http://orthanc:8042")
+    ORTHANC_USER: str = os.environ.get("ORTHANC_USER", "orthanc")
+    ORTHANC_PASSWORD: str = os.environ.get("ORTHANC_PASSWORD", "orthanc")
 
 
 class DevelopmentConfig(BaseConfig):
