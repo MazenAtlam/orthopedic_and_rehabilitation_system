@@ -371,16 +371,19 @@ Send `Accept: application/fhir+json` (and `Content-Type: application/fhir+json` 
 
 ### CDSS fracture detection endpoints (`/api/v1`)
 
+Status: **implemented and tested** (Workstream C, plan section 5).
+
 | Method & path | Description | Roles |
 | --- | --- | --- |
-| `POST /scans/:id/analyze` | Trigger CDSS fracture detection on a scan and store a `pending` result (`201`, `404`, `422`, `503`) | S |
-| `GET /scans/:id/cdss-result` | Read the latest CDSS result for a scan (patients receive `accepted` results only; `404` otherwise) | S, P (own) |
-| `PATCH /cdss-results/:id/review` | Accept or reject a pending result (`{"review_status": "accepted" \| "rejected"}`); accepting copies boxes to `annotation` (`409` on conflicting re-review) | S |
-| `GET /cdss-results/:id/image?overlay=0\|1` | Stream the authenticated Orthanc instance preview (`overlay=0`) or pre-rendered overlay PNG (`overlay=1`) | S, P (own, accepted) |
+| `POST /scans/:id/analyze` | Run CDSS fracture detection on a scan and store a `pending` result (`201`; `403`; `404` unknown scan or study missing in Orthanc; `422` file rejected by the service or invalid service reply, nothing stored; `502` service down, timed out or misconfigured) | S |
+| `GET /scans/:id/cdss-result` | Latest result for the scan. Staff: latest of any status. Patient: latest `accepted` result of their own scan; `404` for pending, rejected, foreign or none (D13) | S, P (own) |
+| `PATCH /cdss-results/:id/review` | `{"review_status": "accepted" \| "rejected"}`. `reviewed_by` comes from the JWT; a `reviewed_by` in the body is refused with `422`. Only a `pending` result can be reviewed: any second review is `409` (conditional update, safe under concurrency). Accepting copies boxes to `annotation` | S |
+| `GET /cdss-results/:id/overlay` | Overlay PNG written by the CDSS service (`image/png`, `Cache-Control: no-store`); same visibility rule as `cdss-result`; `404` if the file is missing (the UI can redraw from `detections`). This is the `overlay_url` returned with every result | S, P (own, accepted) |
+| `GET /cdss-results/:id/image?overlay=0\|1` | Orthanc instance preview (`overlay=0`) or the same overlay PNG (`overlay=1`); used by the React viewer | S, P (own, accepted) |
 
 #### CDSS service contract & normalized box coordinate convention
 
-`POST /scans/:id/analyze` forwards `{"scan_id", "orthanc_id"}` to the external CDSS inference service (`POST {CDSS_URL}/analyze`), which returns:
+`POST /scans/:id/analyze` forwards `{"scan_id", "orthanc_id"}` to the CDSS service (`POST {CDSS_URL}/internal/analyze` with header `X-Service-Key: $CDSS_SERVICE_KEY`, timeout `CDSS_TIMEOUT` = 60 s). The service is on the internal Docker network only (see `cdss-service/README.md`) and returns:
 
 ```json
 {
@@ -392,10 +395,9 @@ Send `Accept: application/fhir+json` (and `Content-Type: application/fhir+json` 
     {"label": "fracture", "confidence": 0.87, "x": 0.41, "y": 0.52, "w": 0.12, "h": 0.09},
     {"label": "fracture", "confidence": 0.55, "x": 0.60, "y": 0.30, "w": 0.08, "h": 0.07}
   ],
-  "image_width": 640,
-  "image_height": 640,
-  "report_text": "AI-assisted result, requires clinician review. ...",
-  "overlay_path": "cdss/overlays/12_ortho-det-v1.0.png"
+  "image_width": 1600,
+  "image_height": 1200,
+  "report_text": "AI-assisted result, requires clinician review. Possible fracture in 2 regions."
 }
 ```
 
@@ -403,7 +405,7 @@ Send `Accept: application/fhir+json` (and `Content-Type: application/fhir+json` 
 - **Finding and confidence states (two states only):**
   - `N >= 1` detections above the service's `config.json` confidence threshold: `finding` must be `"Possible fracture (1 region)"` or `"Possible fracture (N regions)"` and `confidence` must equal the maximum detection confidence.
   - `0` detections: `finding` must be `"No fracture detected"`, `confidence` must be `null` (rendered without any percentage in the UI), and the default report line is `"No fracture detected by AI. This does not exclude a fracture."`
-  - Unreadable or unsupported scans return HTTP `422` from the CDSS service and do not create a `cdss_result` row; unreachable/malformed CDSS responses return HTTP `503`. There is no `"Inconclusive"` state.
+  - Unreadable or unsupported scans return HTTP `422` from the CDSS service and do not create a `cdss_result` row; the backend passes the service's message through with `422`. Service down, timed out, misconfigured (wrong `CDSS_SERVICE_KEY` → service `401`) or malformed replies return HTTP `502`. A reply whose `scan_id` differs from the requested scan is refused with `422`. There is no `"Inconclusive"` state.
 - **Clinician review & copy-on-accept:** `reviewed_by` is always taken from the clinician's JWT. Accepting a result atomically copies each box into `annotation` with `type = "bbox"`, `created_by = reviewed_by`, and normalized box metadata (`source = "cdss"`, `result_id`, `model_version`). Rejecting copies nothing.
 - **Overlay image naming & access:** any `overlay_path` field returned by the CDSS service is ignored and not persisted. `GET /cdss-results/:id/image?overlay=1` rebuilds the filename from the stored row as `{scan_id}_{model_version}.png` inside `CDSS_OVERLAY_DIR` (bump `model_version` whenever weights or thresholds change). Images are never served as static files and apply the same ownership/acceptance rules as `GET /scans/:id/cdss-result`.
 - **FHIR boundary:** HL7 FHIR R4 `DiagnosticReport` exposes the review status and conclusion text only; bounding-box coordinates are not included in FHIR responses.

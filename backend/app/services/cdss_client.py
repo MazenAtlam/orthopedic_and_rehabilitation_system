@@ -33,22 +33,49 @@ def _extract_error_message(raw_body: bytes, default: str) -> str:
     return default
 
 
-def analyze_study(scan_id: int, orthanc_id: str) -> dict[str, Any]:
-    """Call ``POST {CDSS_URL}/analyze`` and return the validated JSON object.
+CDSS_ANALYZE_PATH = "/internal/analyze"
+SERVICE_KEY_HEADER = "X-Service-Key"
+_CDSS_DOWN = "The CDSS inference service is currently unreachable."
 
-    ``overlay_path`` is stripped before returning so callers always rebuild the
-    overlay filename from the persisted ``(scan_id, model_version)`` row.
+
+def _cdss_unavailable(message: str = _CDSS_DOWN) -> ApiError:
+    """Plan C1 step 2: service down, timed out or misbehaving -> 502."""
+    return ApiError(502, "cdss_unavailable", message)
+
+
+def analyze_study(scan_id: int, orthanc_id: str) -> dict[str, Any]:
+    """Call ``POST {CDSS_URL}/internal/analyze`` and return the JSON object.
+
+    Status mapping (plan C1 and the CDSS service contract):
+
+    * 200 -> the payload, with ``overlay_path`` removed (D11). The caller
+      validates it with ``record_cdss_result`` before anything is stored.
+    * 422 -> 422 with the service's own message (unreadable file, wrong
+      modality, multi-frame, multi-image study).
+    * 404 -> 404: the scan's Orthanc study no longer exists.
+    * 401 -> 502: the backend and service keys differ (configuration error).
+    * any other status, connection error, timeout or bad JSON -> 502.
+
+    Nothing about the patient or the result is logged.
     """
     base_url = str(current_app.config.get("CDSS_URL", "")).rstrip("/")
     if not base_url:
-        raise ApiError(503, "cdss_unavailable", "CDSS service URL is not configured.")
-    timeout = int(current_app.config.get("CDSS_TIMEOUT", 30))
+        raise _cdss_unavailable("CDSS service URL is not configured.")
+    service_key = str(current_app.config.get("CDSS_SERVICE_KEY", ""))
+    if not service_key or service_key.upper().startswith("CHANGE_ME"):
+        current_app.logger.error("CDSS_SERVICE_KEY is not configured.")
+        raise _cdss_unavailable("CDSS service is not configured.")
+    timeout = int(current_app.config.get("CDSS_TIMEOUT", 60))
 
     body = json.dumps({"scan_id": scan_id, "orthanc_id": orthanc_id}).encode("utf-8")
     req = urllib.request.Request(
-        f"{base_url}/analyze",
+        f"{base_url}{CDSS_ANALYZE_PATH}",
         data=body,
-        headers={"Content-Type": "application/json", "Accept": "application/json"},
+        headers={
+            "Content-Type": "application/json",
+            "Accept": "application/json",
+            SERVICE_KEY_HEADER: service_key,
+        },
         method="POST",
     )
     try:
@@ -61,32 +88,38 @@ def analyze_study(scan_id: int, orthanc_id: str) -> dict[str, Any]:
                 err_body, "The scan could not be analyzed by the CDSS service."
             )
             raise ApiError(422, "value", message) from None
-        raise ApiError(
-            503,
-            "cdss_unavailable",
-            "The CDSS inference service returned an unexpected error.",
+        if exc.code == 404:
+            raise ApiError(
+                404, "not_found", "Imaging study was not found in Orthanc."
+            ) from None
+        if exc.code == 401:
+            current_app.logger.error(
+                "CDSS service rejected the backend service key (401)."
+            )
+            raise _cdss_unavailable("CDSS service is not configured.") from None
+        current_app.logger.warning("CDSS service returned HTTP %s.", exc.code)
+        raise _cdss_unavailable(
+            "The CDSS inference service returned an unexpected error."
         ) from None
     except (urllib.error.URLError, TimeoutError, OSError):
-        raise ApiError(
-            503,
-            "cdss_unavailable",
-            "The CDSS inference service is currently unreachable.",
-        ) from None
+        raise _cdss_unavailable() from None
 
     try:
         payload = json.loads(raw.decode("utf-8"))
     except (UnicodeDecodeError, json.JSONDecodeError):
-        raise ApiError(
-            503,
-            "cdss_unavailable",
-            "The CDSS inference service returned malformed JSON.",
+        raise _cdss_unavailable(
+            "The CDSS inference service returned malformed JSON."
         ) from None
 
     if not isinstance(payload, dict):
+        raise _cdss_unavailable(
+            "The CDSS inference service returned an invalid payload."
+        )
+
+    returned_scan = payload.get("scan_id")
+    if type(returned_scan) is not int or returned_scan != scan_id:
         raise ApiError(
-            503,
-            "cdss_unavailable",
-            "The CDSS inference service returned an invalid payload.",
+            422, "value", "The CDSS service returned a result for another scan."
         )
 
     payload.pop("overlay_path", None)
