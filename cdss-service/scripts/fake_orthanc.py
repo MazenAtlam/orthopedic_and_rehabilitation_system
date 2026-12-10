@@ -2,6 +2,7 @@
 
 Implements only what the CDSS service and the upload script use:
     POST /instances                    upload a DICOM file (returns ID, ParentStudy)
+    GET  /studies/{id}                 study with MainDicomTags.StudyInstanceUID
     GET  /studies/{id}/instances       expanded instance list
     POST /instances/{id}/anonymize     anonymized copy (patient tags replaced)
     GET  /system                       liveness
@@ -33,6 +34,7 @@ def create_fake_orthanc(user: str | None = None, password: str | None = None) ->
     app = Flask(__name__)
     instances: dict[str, bytes] = {}
     study_of: dict[str, str] = {}
+    study_uid_of: dict[str, str] = {}
 
     @app.before_request
     def _auth() -> None:
@@ -60,7 +62,15 @@ def create_fake_orthanc(user: str | None = None, password: str | None = None) ->
         )
         instances[inst] = data
         study_of[inst] = study
+        study_uid_of[study] = str(ds.StudyInstanceUID)
         return jsonify({"ID": inst, "ParentStudy": study, "Status": "Success"})
+
+    @app.get("/studies/<study_id>")
+    def study(study_id: str) -> Any:
+        if study_id not in study_uid_of:
+            return jsonify({"HttpError": "Unknown resource"}), 404
+        tags = {"StudyInstanceUID": study_uid_of[study_id]}
+        return jsonify({"ID": study_id, "Type": "Study", "MainDicomTags": tags})
 
     @app.get("/studies/<study_id>/instances")
     def study_instances(study_id: str) -> Any:

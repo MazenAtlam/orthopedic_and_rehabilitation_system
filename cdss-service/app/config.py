@@ -42,6 +42,10 @@ class Settings:
         e = os.environ if env is None else env
 
         key = e.get("CDSS_SERVICE_KEY", "")
+        if key.upper().startswith("CHANGE_ME"):
+            raise ConfigError(
+                "CDSS_SERVICE_KEY still holds the .env.example placeholder"
+            )
         if len(key) < MIN_SERVICE_KEY_LENGTH:
             raise ConfigError(
                 f"CDSS_SERVICE_KEY must be set and at least "

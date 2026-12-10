@@ -27,6 +27,15 @@ from app.services.imaging import (
 from tests.f01_f08.conftest import SeedData, assert_error, auth_headers
 
 PNG_MAGIC = b"\x89PNG\r\n\x1a\nfictional-png-payload"
+SERVICE_KEY = "test-cdss-service-key-0123456789-abcdef"
+
+
+@pytest.fixture(autouse=True)
+def _cdss_service_key(app: Flask) -> None:
+    """The backend must send X-Service-Key to the CDSS service (plan B4/C1)."""
+    app.config["CDSS_SERVICE_KEY"] = SERVICE_KEY
+    app.config["CDSS_URL"] = "http://cdss-service:5001"
+
 
 TWO_BOX_RESPONSE: dict[str, Any] = {
     "scan_id": 12,
@@ -53,7 +62,10 @@ TWO_BOX_RESPONSE: dict[str, Any] = {
     ],
     "image_width": 640,
     "image_height": 640,
-    "report_text": "AI-assisted result, requires clinician review. 2 regions flagged.",
+    "report_text": (
+        "AI-assisted result, requires clinician review. "
+        "Possible fracture in 2 regions."
+    ),
     "overlay_path": "cdss/overlays/12.png",
 }
 
@@ -65,8 +77,16 @@ NO_BOX_RESPONSE: dict[str, Any] = {
     "detections": [],
     "image_width": 512,
     "image_height": 512,
-    "report_text": "No fracture detected by AI. This does not exclude a fracture.",
+    "report_text": (
+        "AI-assisted result, requires clinician review. "
+        "No fracture detected by AI. This does not exclude a fracture."
+    ),
 }
+
+
+def _service_reply(template: dict[str, Any], scan_id: int) -> dict[str, Any]:
+    """A CDSS service response for ``scan_id`` (the service echoes it back)."""
+    return {**json.loads(json.dumps(template)), "scan_id": scan_id}
 
 
 def _create_scan(seed: SeedData, *, study_uid: str = "2.25.990001") -> Scan:
@@ -228,7 +248,7 @@ def test_detection_validation_rules(app: Flask, seed: SeedData) -> None:
         assert bad_ann.value.status == 422
 
 
-def test_copy_on_accept_vs_reject_and_idempotency(app: Flask, seed: SeedData) -> None:
+def test_copy_on_accept_vs_reject_and_double_review(app: Flask, seed: SeedData) -> None:
     """AI boxes copy to annotation only on accept, with reviewer staff_id, once."""
     scan = _create_scan(seed, study_uid="2.25.990002")
 
@@ -274,14 +294,16 @@ def test_copy_on_accept_vs_reject_and_idempotency(app: Flask, seed: SeedData) ->
         )
         assert accepted["reviewed_by"] == seed.physio_id
 
-        # Repeat accept by same reviewer is idempotent and does not duplicate boxes
-        repeat = review_cdss_result(
-            connection,
-            seed.physio_user_id,
-            pending_accept["result_id"],
-            "accepted",
-        )
-        assert repeat == accepted
+        # Plan C3: any second review is 409, even the same decision by the same
+        # reviewer, and it copies no extra boxes.
+        with pytest.raises(ApiError) as repeat:
+            review_cdss_result(
+                connection,
+                seed.physio_user_id,
+                pending_accept["result_id"],
+                "accepted",
+            )
+        assert repeat.value.status == 409
 
     rows = db.session.scalars(
         select(Annotation)
@@ -321,7 +343,12 @@ def test_cdss_routes_analyze_visibility_review_and_fhir(
     ) -> _FakeHttpResponse:
         sent = json.loads((req.data or b"{}").decode("utf-8"))
         assert sent == {"scan_id": scan.scan_id, "orthanc_id": "orthanc-study-abc"}
-        return _FakeHttpResponse(json.dumps(TWO_BOX_RESPONSE).encode("utf-8"))
+        assert req.full_url == "http://cdss-service:5001/internal/analyze"
+        assert req.get_header("X-service-key") == SERVICE_KEY
+        assert timeout == 60
+        reply = {**_service_reply(TWO_BOX_RESPONSE, scan.scan_id)}
+        reply["overlay_path"] = "cdss/overlays/ignored.png"
+        return _FakeHttpResponse(json.dumps(reply).encode("utf-8"))
 
     monkeypatch.setattr(urllib.request, "urlopen", fake_urlopen)
 
@@ -350,6 +377,7 @@ def test_cdss_routes_analyze_visibility_review_and_fhir(
     assert float(result_body["confidence"]) == pytest.approx(0.87)
     assert len(result_body["detections"]) == 2
     assert "overlay_path" not in result_body
+    assert result_body["overlay_url"] == f"/api/v1/cdss-results/{result_id}/overlay"
 
     # Audit entry written for analyze
     analyze_audits = db.session.scalars(
@@ -446,13 +474,13 @@ def test_cdss_routes_analyze_visibility_review_and_fhir(
     assert "extension" not in fhir_body
 
 
-def test_cdss_upstream_422_and_503_errors(
+def test_cdss_upstream_422_and_502_errors(
     app: Flask,
     client: FlaskClient,
     seed: SeedData,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """Analyze forwards 422 from CDSS service and maps network failures to 503."""
+    """Analyze forwards 422 from CDSS service and maps network failures to 502."""
     scan = _create_scan(seed, study_uid="2.25.990004")
     doctor_hdr = auth_headers(client, seed.doctor_email)
 
@@ -476,8 +504,9 @@ def test_cdss_upstream_422_and_503_errors(
         raise urllib.error.URLError("Connection refused")
 
     monkeypatch.setattr(urllib.request, "urlopen", raise_unreachable)
-    resp_503 = client.post(f"/api/v1/scans/{scan.scan_id}/analyze", headers=doctor_hdr)
-    assert_error(resp_503, 503, "cdss_unavailable")
+    resp_502 = client.post(f"/api/v1/scans/{scan.scan_id}/analyze", headers=doctor_hdr)
+    assert_error(resp_502, 502, "cdss_unavailable")
+    assert db.session.scalar(select(func.count()).select_from(CdssResult)) == 0
 
 
 def test_cdss_image_route_orthanc_preview_and_overlay_naming(
@@ -495,7 +524,9 @@ def test_cdss_image_route_orthanc_preview_and_overlay_naming(
     patient2_hdr = auth_headers(client, seed.patient2_email)
 
     monkeypatch.setattr(
-        cdss_routes, "analyze_study", lambda sid, oid: dict(TWO_BOX_RESPONSE)
+        cdss_routes,
+        "analyze_study",
+        lambda sid, oid: _service_reply(TWO_BOX_RESPONSE, sid),
     )
     monkeypatch.setattr(cdss_routes, "fetch_orthanc_preview", lambda oid: PNG_MAGIC)
     # Ensure cdss_client helper itself is also covered against Orthanc JSON + PNG
@@ -561,3 +592,419 @@ def test_cdss_image_route_orthanc_preview_and_overlay_naming(
         404,
         "not_found",
     )
+
+
+# --------------------------------------------------------------------------
+# Plan section 7, backend tests not covered above.
+# --------------------------------------------------------------------------
+
+
+def _http_error(req: urllib.request.Request, code: int, body: bytes) -> Exception:
+    headers: Any = None
+    return urllib.error.HTTPError(
+        req.full_url, code, "error", hdrs=headers, fp=io.BytesIO(body)
+    )
+
+
+def _count(model: Any) -> int:
+    return int(db.session.scalar(select(func.count()).select_from(model)) or 0)
+
+
+@pytest.mark.parametrize(
+    ("status", "body", "expected_status", "expected_code", "fragment"),
+    [
+        (
+            422,
+            b'{"error": {"code": "UNSUPPORTED_IMAGE", "message": "Multi-image '
+            b'studies are not supported in v1"}}',
+            422,
+            "value",
+            "Multi-image studies",
+        ),
+        (404, b'{"error": {"code": "STUDY_NOT_FOUND"}}', 404, "not_found", "Orthanc"),
+        (401, b'{"error": {"code": "UNAUTHORIZED"}}', 502, "cdss_unavailable", ""),
+        (500, b'{"error": {"code": "INTERNAL_ERROR"}}', 502, "cdss_unavailable", ""),
+        (
+            502,
+            b'{"error": {"code": "ORTHANC_UNAVAILABLE"}}',
+            502,
+            "cdss_unavailable",
+            "",
+        ),
+    ],
+)
+def test_service_status_mapping(
+    client: FlaskClient,
+    seed: SeedData,
+    monkeypatch: pytest.MonkeyPatch,
+    status: int,
+    body: bytes,
+    expected_status: int,
+    expected_code: str,
+    fragment: str,
+) -> None:
+    """C1: the CDSS service's 422/404 pass through; 401 and 5xx become 502."""
+    scan = _create_scan(seed, study_uid="2.25.990101")
+    doctor_hdr = auth_headers(client, seed.doctor_email)
+
+    def fail(req: urllib.request.Request, timeout: int = 60) -> Any:
+        raise _http_error(req, status, body)
+
+    monkeypatch.setattr(urllib.request, "urlopen", fail)
+    resp = client.post(f"/api/v1/scans/{scan.scan_id}/analyze", headers=doctor_hdr)
+    err = assert_error(resp, expected_status, expected_code)
+    assert fragment in err["error"]["message"]
+    assert _count(CdssResult) == 0
+
+
+@pytest.mark.parametrize(
+    "failure",
+    [TimeoutError("timed out"), ConnectionResetError("reset"), OSError("down")],
+)
+def test_service_timeout_or_connection_error_is_502(
+    client: FlaskClient,
+    seed: SeedData,
+    monkeypatch: pytest.MonkeyPatch,
+    failure: Exception,
+) -> None:
+    scan = _create_scan(seed, study_uid="2.25.990102")
+    doctor_hdr = auth_headers(client, seed.doctor_email)
+
+    def fail(req: urllib.request.Request, timeout: int = 60) -> Any:
+        raise failure
+
+    monkeypatch.setattr(urllib.request, "urlopen", fail)
+    resp = client.post(f"/api/v1/scans/{scan.scan_id}/analyze", headers=doctor_hdr)
+    assert_error(resp, 502, "cdss_unavailable")
+    assert _count(CdssResult) == 0
+
+
+@pytest.mark.parametrize("key", ["", "CHANGE_ME_CDSS_service_key_at_least_32_bytes"])
+def test_missing_service_key_is_502_and_service_not_called(
+    app: Flask,
+    client: FlaskClient,
+    seed: SeedData,
+    monkeypatch: pytest.MonkeyPatch,
+    key: str,
+) -> None:
+    app.config["CDSS_SERVICE_KEY"] = key
+    scan = _create_scan(seed, study_uid="2.25.990103")
+    doctor_hdr = auth_headers(client, seed.doctor_email)
+
+    def must_not_call(req: urllib.request.Request, timeout: int = 60) -> Any:
+        raise AssertionError("CDSS service must not be called without a key")
+
+    monkeypatch.setattr(urllib.request, "urlopen", must_not_call)
+    resp = client.post(f"/api/v1/scans/{scan.scan_id}/analyze", headers=doctor_hdr)
+    assert_error(resp, 502, "cdss_unavailable")
+
+
+@pytest.mark.parametrize(
+    "bad_reply",
+    [
+        # D10: Inconclusive is not a valid finding.
+        {**NO_BOX_RESPONSE, "finding": "Inconclusive"},
+        # D3: no boxes means confidence null.
+        {**NO_BOX_RESPONSE, "confidence": 0.0},
+        # Box outside the image.
+        {
+            **TWO_BOX_RESPONSE,
+            "detections": [
+                {**TWO_BOX_RESPONSE["detections"][0], "x": 0.95, "w": 0.1},
+                TWO_BOX_RESPONSE["detections"][1],
+            ],
+        },
+        # Unsafe model_version (would break the D11 file name).
+        {**TWO_BOX_RESPONSE, "model_version": "v1/../../etc"},
+        # Confidence out of range.
+        {**TWO_BOX_RESPONSE, "confidence": 1.7},
+    ],
+)
+def test_invalid_service_reply_is_422_and_nothing_stored(
+    client: FlaskClient,
+    seed: SeedData,
+    monkeypatch: pytest.MonkeyPatch,
+    bad_reply: dict[str, Any],
+) -> None:
+    """C1 step 3: anything outside the contract is 422 and no row is stored."""
+    scan = _create_scan(seed, study_uid="2.25.990104")
+    doctor_hdr = auth_headers(client, seed.doctor_email)
+    reply = _service_reply(bad_reply, scan.scan_id)
+    monkeypatch.setattr(
+        urllib.request,
+        "urlopen",
+        lambda req, timeout=60: _FakeHttpResponse(json.dumps(reply).encode("utf-8")),
+    )
+    resp = client.post(f"/api/v1/scans/{scan.scan_id}/analyze", headers=doctor_hdr)
+    assert_error(resp, 422, "value")
+    assert _count(CdssResult) == 0
+    assert (
+        db.session.scalar(
+            select(func.count())
+            .select_from(AuditLog)
+            .where(AuditLog.action == "imaging.result.analyze")
+        )
+        == 0
+    )
+
+
+def test_reply_for_another_scan_is_rejected(
+    client: FlaskClient, seed: SeedData, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    scan = _create_scan(seed, study_uid="2.25.990105")
+    doctor_hdr = auth_headers(client, seed.doctor_email)
+    reply = _service_reply(TWO_BOX_RESPONSE, scan.scan_id + 1000)
+    monkeypatch.setattr(
+        urllib.request,
+        "urlopen",
+        lambda req, timeout=60: _FakeHttpResponse(json.dumps(reply).encode("utf-8")),
+    )
+    resp = client.post(f"/api/v1/scans/{scan.scan_id}/analyze", headers=doctor_hdr)
+    assert_error(resp, 422, "value")
+    assert _count(CdssResult) == 0
+
+
+def _analyze(
+    client: FlaskClient,
+    monkeypatch: pytest.MonkeyPatch,
+    headers: dict[str, str],
+    scan_id: int,
+    template: dict[str, Any],
+) -> dict[str, Any]:
+    monkeypatch.setattr(
+        cdss_routes, "analyze_study", lambda sid, oid: _service_reply(template, sid)
+    )
+    resp = client.post(f"/api/v1/scans/{scan_id}/analyze", headers=headers)
+    assert resp.status_code == 201, resp.get_json()
+    return dict(resp.get_json())
+
+
+def test_patient_never_sees_rejected_result(
+    client: FlaskClient, seed: SeedData, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    scan = _create_scan(seed, study_uid="2.25.990106")
+    doctor_hdr = auth_headers(client, seed.doctor_email)
+    patient_hdr = auth_headers(client, seed.patient1_email)
+    created = _analyze(client, monkeypatch, doctor_hdr, scan.scan_id, TWO_BOX_RESPONSE)
+    rejected = client.patch(
+        f"/api/v1/cdss-results/{created['result_id']}/review",
+        headers=doctor_hdr,
+        json={"review_status": "rejected"},
+    )
+    assert rejected.status_code == 200
+    assert_error(
+        client.get(f"/api/v1/scans/{scan.scan_id}/cdss-result", headers=patient_hdr),
+        404,
+        "not_found",
+    )
+    assert_error(
+        client.get(
+            f"/api/v1/cdss-results/{created['result_id']}/overlay", headers=patient_hdr
+        ),
+        404,
+        "not_found",
+    )
+    # Staff still see the rejected result.
+    staff = client.get(f"/api/v1/scans/{scan.scan_id}/cdss-result", headers=doctor_hdr)
+    assert staff.get_json()["review_status"] == "rejected"
+
+
+def test_reanalysis_staff_see_latest_patient_sees_latest_accepted(
+    client: FlaskClient, seed: SeedData, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """D13: several results per scan; staff latest, patient latest accepted."""
+    scan = _create_scan(seed, study_uid="2.25.990107")
+    doctor_hdr = auth_headers(client, seed.doctor_email)
+    patient_hdr = auth_headers(client, seed.patient1_email)
+
+    first = _analyze(client, monkeypatch, doctor_hdr, scan.scan_id, NO_BOX_RESPONSE)
+    client.patch(
+        f"/api/v1/cdss-results/{first['result_id']}/review",
+        headers=doctor_hdr,
+        json={"review_status": "accepted"},
+    )
+    second = _analyze(client, monkeypatch, doctor_hdr, scan.scan_id, TWO_BOX_RESPONSE)
+    assert second["result_id"] > first["result_id"]
+
+    staff = client.get(f"/api/v1/scans/{scan.scan_id}/cdss-result", headers=doctor_hdr)
+    assert staff.get_json()["result_id"] == second["result_id"]
+    assert staff.get_json()["review_status"] == "pending"
+
+    patient = client.get(
+        f"/api/v1/scans/{scan.scan_id}/cdss-result", headers=patient_hdr
+    )
+    body_json = patient.get_json()
+    assert body_json["result_id"] == first["result_id"]
+    assert body_json["confidence"] is None  # D3: screen shows no percentage
+    assert body_json["finding"] == "No fracture detected"
+
+
+@pytest.mark.parametrize(
+    "payload",
+    [
+        {},
+        {"review_status": "pending"},
+        {"review_status": "Accepted"},
+        {"review_status": 1},
+        {"review_status": None},
+    ],
+)
+def test_review_rejects_bad_status(
+    client: FlaskClient,
+    seed: SeedData,
+    monkeypatch: pytest.MonkeyPatch,
+    payload: dict[str, Any],
+) -> None:
+    scan = _create_scan(seed, study_uid="2.25.990108")
+    doctor_hdr = auth_headers(client, seed.doctor_email)
+    created = _analyze(client, monkeypatch, doctor_hdr, scan.scan_id, NO_BOX_RESPONSE)
+    resp = client.patch(
+        f"/api/v1/cdss-results/{created['result_id']}/review",
+        headers=doctor_hdr,
+        json=payload,
+    )
+    assert_error(resp, 422, "value")
+    still = db.session.get(CdssResult, created["result_id"])
+    assert still is not None and still.review_status.value == "pending"
+
+
+def test_review_unknown_result_is_404_and_admin_is_403(
+    client: FlaskClient, seed: SeedData
+) -> None:
+    doctor_hdr = auth_headers(client, seed.doctor_email)
+    admin_hdr = auth_headers(client, seed.admin_email)
+    assert_error(
+        client.patch(
+            "/api/v1/cdss-results/987654/review",
+            headers=doctor_hdr,
+            json={"review_status": "accepted"},
+        ),
+        404,
+        "not-found",
+    )
+    assert_error(
+        client.patch(
+            "/api/v1/cdss-results/987654/review",
+            headers=admin_hdr,
+            json={"review_status": "accepted"},
+        ),
+        403,
+        "forbidden",
+    )
+    assert_error(
+        client.get("/api/v1/scans/1/cdss-result", headers=admin_hdr), 403, "forbidden"
+    )
+
+
+def test_unauthenticated_requests_are_401(client: FlaskClient) -> None:
+    for method, path in [
+        ("post", "/api/v1/scans/1/analyze"),
+        ("get", "/api/v1/scans/1/cdss-result"),
+        ("patch", "/api/v1/cdss-results/1/review"),
+        ("get", "/api/v1/cdss-results/1/overlay"),
+    ]:
+        resp = getattr(client, method)(path)
+        assert resp.status_code == 401, (method, path)
+
+
+def test_audit_rows_for_analyze_and_review_hold_no_clinical_content(
+    client: FlaskClient, seed: SeedData, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    scan = _create_scan(seed, study_uid="2.25.990109")
+    doctor_hdr = auth_headers(client, seed.doctor_email)
+    created = _analyze(client, monkeypatch, doctor_hdr, scan.scan_id, TWO_BOX_RESPONSE)
+    client.patch(
+        f"/api/v1/cdss-results/{created['result_id']}/review",
+        headers=doctor_hdr,
+        json={"review_status": "accepted"},
+    )
+    rows = db.session.scalars(
+        select(AuditLog).where(AuditLog.action.like("imaging.result.%"))
+    ).all()
+    actions = {row.action for row in rows}
+    assert {
+        "imaging.result.analyze",
+        "imaging.result.record",
+        "imaging.result.accepted",
+    } <= actions
+    for row in rows:
+        assert row.user_id == seed.doctor_user_id
+        text = f"{row.action} {row.resource}"
+        assert "fracture" not in text.lower() and "0.87" not in text
+
+
+def test_overlay_route_visibility_headers_and_missing_file(
+    app: Flask,
+    client: FlaskClient,
+    seed: SeedData,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """C4: GET /cdss-results/:id/overlay follows the C2 visibility rule."""
+    app.config["CDSS_OVERLAY_DIR"] = str(tmp_path)
+    scan = _create_scan(seed, study_uid="2.25.990110")
+    doctor_hdr = auth_headers(client, seed.doctor_email)
+    patient1_hdr = auth_headers(client, seed.patient1_email)
+    patient2_hdr = auth_headers(client, seed.patient2_email)
+    created = _analyze(client, monkeypatch, doctor_hdr, scan.scan_id, TWO_BOX_RESPONSE)
+    url = created["overlay_url"]
+    assert url == f"/api/v1/cdss-results/{created['result_id']}/overlay"
+
+    # File not written yet -> 404 (frontend redraws from detections).
+    assert_error(client.get(url, headers=doctor_hdr), 404, "not_found")
+
+    png = PNG_MAGIC + b"-c4"
+    (tmp_path / f"{scan.scan_id}_ortho-det-v1.0.png").write_bytes(png)
+    staff = client.get(url, headers=doctor_hdr)
+    assert staff.status_code == 200
+    assert staff.mimetype == "image/png"
+    assert staff.data == png
+    assert "no-store" in staff.headers["Cache-Control"]
+
+    assert_error(client.get(url, headers=patient1_hdr), 404, "not_found")  # pending
+    client.patch(
+        f"/api/v1/cdss-results/{created['result_id']}/review",
+        headers=doctor_hdr,
+        json={"review_status": "accepted"},
+    )
+    assert client.get(url, headers=patient1_hdr).data == png
+    assert_error(client.get(url, headers=patient2_hdr), 404, "not_found")
+
+
+def test_overlay_route_cannot_read_arbitrary_files(
+    app: Flask,
+    client: FlaskClient,
+    seed: SeedData,
+    tmp_path: Path,
+) -> None:
+    """D11: a tampered model_version in the database never becomes a path."""
+    overlay_dir = tmp_path / "overlays"
+    overlay_dir.mkdir()
+    secret = tmp_path / "secret.png"
+    secret.write_bytes(b"not-an-overlay")
+    app.config["CDSS_OVERLAY_DIR"] = str(overlay_dir)
+    scan = _create_scan(seed, study_uid="2.25.990111")
+    doctor_hdr = auth_headers(client, seed.doctor_email)
+    row = CdssResult(
+        scan_id=scan.scan_id,
+        model_version="../secret",  # bypasses record_cdss_result on purpose
+        finding="No fracture detected",
+        confidence=None,
+        detections=[],
+        report_text="x",
+    )
+    db.session.add(row)
+    db.session.commit()
+    for path in (
+        f"/api/v1/cdss-results/{row.result_id}/overlay",
+        f"/api/v1/cdss-results/{row.result_id}/image?overlay=1",
+    ):
+        resp = client.get(path, headers=doctor_hdr)
+        assert resp.status_code == 422
+        assert resp.data != b"not-an-overlay"
+    # The route takes no file name from the client.
+    resp = client.get(
+        f"/api/v1/cdss-results/{row.result_id}/overlay?file=../secret.png",
+        headers=doctor_hdr,
+    )
+    assert resp.data != b"not-an-overlay"

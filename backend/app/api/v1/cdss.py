@@ -53,6 +53,9 @@ def _serialize_result(row: dict[str, Any]) -> dict[str, Any]:
         "review_status": row["review_status"],
         "reviewed_by": row["reviewed_by"],
         "created_at": created_iso,
+        # Plan C2: authenticated overlay PNG (C4). The frontend may instead
+        # draw the boxes itself from ``detections``.
+        "overlay_url": f"/api/v1/cdss-results/{row['result_id']}/overlay",
     }
 
 
@@ -145,15 +148,13 @@ def review_cdss_result_route(result_id: int) -> Response:
     return jsonify(_serialize_result(updated))
 
 
-@cdss_bp.get("/cdss-results/<int:result_id>/image")
-@require_patient_or_staff()
-def get_cdss_result_image(result_id: int) -> Response:
-    """Stream the Orthanc preview (overlay=0) or annotated PNG (overlay=1)."""
-    actor = current_actor()
-    overlay_arg = request.args.get("overlay", "0")
-    if overlay_arg not in ("0", "1"):
-        raise ApiError(422, "value", "overlay must be '0' or '1'.")
+def _visible_result(result_id: int) -> dict[str, Any]:
+    """Load a result with the C2 visibility rule (C4 uses the same rule).
 
+    Staff see every result. A patient sees only an accepted result of their own
+    scan; anything else is 404 so unreviewed results are never revealed.
+    """
+    actor = current_actor()
     row = (
         db.session.execute(
             select(
@@ -173,29 +174,49 @@ def get_cdss_result_image(result_id: int) -> Response:
     )
     if row is None:
         raise ApiError(404, "not_found", "Result not found.")
+    found = clean_row(row)
+    if actor.is_patient and (
+        actor.patient_id != found["patient_id"]
+        or found["review_status"] != ReviewStatus.accepted.value
+    ):
+        raise ApiError(404, "not_found", "Result not found.")
+    return found
 
-    status_val = (
-        row["review_status"].value
-        if isinstance(row["review_status"], ReviewStatus)
-        else row["review_status"]
-    )
-    if actor.is_patient:
-        if actor.patient_id != row["patient_id"] or status_val != "accepted":
-            raise ApiError(404, "not_found", "Result not found.")
 
-    if overlay_arg == "1":
-        target = _overlay_file_path(int(row["scan_id"]), str(row["model_version"]))
-        if not target.is_file():
-            raise ApiError(404, "not_found", "Annotated overlay image not found.")
-        png_bytes = target.read_bytes()
-    else:
-        orthanc_id = str(row["orthanc_id"])
-        db.session.remove()
-        png_bytes = fetch_orthanc_preview(orthanc_id)
-
+def _png(png_bytes: bytes) -> Response:
     return Response(
         png_bytes,
         status=200,
         mimetype="image/png",
         headers={"Cache-Control": "private, no-store"},
     )
+
+
+def _overlay_png(found: dict[str, Any]) -> Response:
+    # D11: the name comes only from the stored row, never from the client.
+    target = _overlay_file_path(int(found["scan_id"]), str(found["model_version"]))
+    if not target.is_file():
+        raise ApiError(404, "not_found", "Annotated overlay image not found.")
+    return _png(target.read_bytes())
+
+
+@cdss_bp.get("/cdss-results/<int:result_id>/overlay")
+@require_patient_or_staff()
+def get_cdss_result_overlay(result_id: int) -> Response:
+    """Plan C4: the overlay PNG written by the CDSS service."""
+    return _overlay_png(_visible_result(result_id))
+
+
+@cdss_bp.get("/cdss-results/<int:result_id>/image")
+@require_patient_or_staff()
+def get_cdss_result_image(result_id: int) -> Response:
+    """Stream the Orthanc preview (overlay=0) or the overlay PNG (overlay=1)."""
+    overlay_arg = request.args.get("overlay", "0")
+    if overlay_arg not in ("0", "1"):
+        raise ApiError(422, "value", "overlay must be '0' or '1'.")
+    found = _visible_result(result_id)
+    if overlay_arg == "1":
+        return _overlay_png(found)
+    orthanc_id = str(found["orthanc_id"])
+    db.session.remove()
+    return _png(fetch_orthanc_preview(orthanc_id))

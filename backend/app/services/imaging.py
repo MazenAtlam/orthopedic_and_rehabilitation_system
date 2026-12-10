@@ -366,22 +366,18 @@ def review_cdss_result(
         raise ApiError(422, "value", "decision must be accepted or rejected.")
 
     query = CdssResult.result_id == result_id
-    stmt = select(CdssResult.__table__).where(query)
-    if connection.dialect.name == "postgresql":
-        stmt = stmt.with_for_update()
-    raw_row = connection.execute(stmt).mappings().one_or_none()
-    if raw_row is None:
+    if connection.scalar(select(CdssResult.result_id).where(query)) is None:
         raise ApiError(404, "not-found", "Result not found.")
-    row = clean_row(raw_row)
-    if row["review_status"] == decision and row["reviewed_by"] == reviewer:
-        return row
-    if row["review_status"] != "pending":
-        raise ApiError(409, "conflict", "This result has already been reviewed.")
 
-    updated = clean_row(
+    # Plan C3: only a pending result can be reviewed, and two simultaneous
+    # reviews must not both succeed. The status check is part of the UPDATE
+    # itself, so the database decides atomically: the second writer matches
+    # no row (PostgreSQL re-checks the WHERE after the first commits) and
+    # gets 409. Repeating the same decision is a double review too.
+    updated_row = (
         connection.execute(
             update(CdssResult)
-            .where(query)
+            .where(query, CdssResult.review_status == ReviewStatus.pending)
             .values(
                 review_status=ReviewStatus(decision),
                 reviewed_by=reviewer,
@@ -389,8 +385,11 @@ def review_cdss_result(
             .returning(CdssResult.__table__)
         )
         .mappings()
-        .one()
+        .one_or_none()
     )
+    if updated_row is None:
+        raise ApiError(409, "conflict", "This result has already been reviewed.")
+    updated = clean_row(updated_row)
 
     if decision == "accepted":
         boxes = updated.get("detections") or []

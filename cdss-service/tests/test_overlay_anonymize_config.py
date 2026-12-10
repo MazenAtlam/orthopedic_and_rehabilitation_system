@@ -124,6 +124,7 @@ def test_settings_from_env_defaults_and_values() -> None:
     [
         {},
         {"CDSS_SERVICE_KEY": "short"},
+        {"CDSS_SERVICE_KEY": "CHANGE_ME_CDSS_service_key_at_least_32_bytes"},
         {"CDSS_SERVICE_KEY": SERVICE_KEY, "CDSS_REQUEST_TIMEOUT": "abc"},
         {"CDSS_SERVICE_KEY": SERVICE_KEY, "CDSS_REQUEST_TIMEOUT": "-1"},
         {"CDSS_SERVICE_KEY": SERVICE_KEY, "CDSS_DETECTOR_BACKEND": "magic"},
