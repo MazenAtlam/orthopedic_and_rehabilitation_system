@@ -10,7 +10,13 @@ export const apiClient = axios.create({
   },
 });
 
-const AUTH_BYPASS_PATHS = ['/auth/login', '/auth/register', '/auth/refresh', '/auth/logout'];
+const AUTH_BYPASS_PATHS = [
+  '/auth/login',
+  '/auth/register',
+  '/auth/refresh',
+  '/auth/logout',
+  '/auth/reset-password',
+];
 
 apiClient.interceptors.request.use((config) => {
   const token = useAuthStore.getState().accessToken;

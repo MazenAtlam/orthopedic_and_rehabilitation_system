@@ -126,9 +126,12 @@ class BaseConfig:
     SLOT_END_HOUR: int = _env_int("SLOT_END_HOUR", 18)
     SLOT_MINUTES: int = _env_int("SLOT_MINUTES", 30)
 
-    OHIF_VIEWER_URL: str = os.environ.get(
-        "OHIF_VIEWER_URL", "http://localhost:8042/ohif/viewer"
-    )
+    # Phase 3 imaging: Orthanc PACS (internal only), CDSS service and OHIF viewer.
+    # OHIF is served by Orthanc's OHIF plugin through the Nginx gateway, so the
+    # viewer URL is relative to the site origin.
+    OHIF_VIEWER_URL: str = os.environ.get("OHIF_VIEWER_URL", "/ohif/viewer")
+    PACS_TIMEOUT_SECONDS: int = _env_int("PACS_TIMEOUT_SECONDS", 30)
+    VIEWER_TOKEN_MINUTES: int = _env_int("VIEWER_TOKEN_MINUTES", 10)
     # CDSS inference service (F23): internal network only, see cdss-service/.
     CDSS_URL: str = os.environ.get("CDSS_URL", "http://cdss-service:5001")
     # Shared secret sent as X-Service-Key; must equal the service's own value.

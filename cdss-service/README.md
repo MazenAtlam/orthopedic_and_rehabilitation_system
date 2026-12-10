@@ -167,9 +167,11 @@ docker compose exec cdss-service python -m app.cli health
 docker compose exec cdss-service python scripts/smoke_test.py        # ALL PASSED
 docker compose exec cdss-service ls -l /data/cdss/overlays
 
-# Manual single case: upload from the host (Orthanc is on localhost:8042), analyze in the container
-python scripts/upload_to_orthanc.py demo/valid/synthetic_00_mono2.dcm --password <ORTHANC_PASSWORD>
-docker compose exec cdss-service python -m app.cli analyze --scan-id 12 --orthanc-id <orthanc_id>
+# Manual single case: Orthanc is not published to the host (only Nginx reaches
+# it, for the viewer), so upload through the app (Patients → Upload DICOM) or run
+# the backend's end-to-end check, which uploads, analyzes and reviews:
+docker compose cp cdss-service/demo/valid/synthetic_00_mono2.dcm backend:/tmp/ok.dcm
+docker compose exec backend python -m scripts.cdss_e2e /tmp/ok.dcm
 
 # No internet from the service (this must FAIL with a network error)
 docker compose exec cdss-service python -c "import urllib.request; urllib.request.urlopen('https://pypi.org', timeout=5)"

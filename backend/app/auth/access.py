@@ -3,11 +3,12 @@
 from __future__ import annotations
 
 from flask import g
-from flask_jwt_extended import get_jwt_identity, verify_jwt_in_request
+from flask_jwt_extended import get_jwt, get_jwt_identity, verify_jwt_in_request
 from sqlalchemy import select
 from sqlalchemy.orm import outerjoin
 
 from app.auth.permissions import Actor
+from app.auth.tokens import password_version_matches
 from app.errors import ApiError
 from app.extensions import db
 from app.models import Patient, Staff, StaffType, User, UserRole
@@ -38,6 +39,7 @@ def load_actor() -> None:
         select(
             User.user_id,
             User.role,
+            User.password_hash,
             Patient.patient_id,
             Staff.staff_id,
             Staff.staff_type,
@@ -54,6 +56,9 @@ def load_actor() -> None:
     row = db.session.execute(statement).one_or_none()
     if row is None:
         raise ApiError(401, "login", "Account is unavailable.")
+    if not password_version_matches(get_jwt(), row.password_hash):
+        # Issued before the latest password change (or reset): signed out.
+        raise ApiError(401, "login", "Your session has ended. Please sign in again.")
 
     role = row.role
     role_value = role.value if isinstance(role, UserRole) else str(role)

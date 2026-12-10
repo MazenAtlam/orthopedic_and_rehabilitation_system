@@ -6,6 +6,7 @@ import { authApi } from '../api/endpoints';
 import { LoginPage } from '../features/auth/LoginPage';
 import { ProtectedRoute } from '../features/auth/ProtectedRoute';
 import { RegisterPage } from '../features/auth/RegisterPage';
+import { ResetPasswordPage } from '../features/auth/ResetPasswordPage';
 import { useAuthStore } from '../store/authStore';
 import type { User } from '../types';
 
@@ -14,6 +15,7 @@ jest.mock('../api/endpoints', () => ({
     login: jest.fn(),
     register: jest.fn(),
     logout: jest.fn(),
+    resetPassword: jest.fn(),
   },
 }));
 
@@ -66,7 +68,7 @@ describe('Authentication & RBAC flows', () => {
     expect(screen.queryByText(/Quick Role Preview/i)).not.toBeInTheDocument();
 
     await userEvent.type(screen.getByLabelText(/Email Address/i), 'doctor@demo.ortho.local');
-    await userEvent.type(screen.getByLabelText(/Password/i), 'Test@12345');
+    await userEvent.type(screen.getByLabelText(/^Password$/i), 'Test@12345');
     await userEvent.click(screen.getByRole('button', { name: /Sign In/i }));
 
     await waitFor(() => {
@@ -87,7 +89,7 @@ describe('Authentication & RBAC flows', () => {
     );
 
     await userEvent.type(screen.getByLabelText(/Email Address/i), 'wrong@demo.ortho.local');
-    await userEvent.type(screen.getByLabelText(/Password/i), 'WrongPass123');
+    await userEvent.type(screen.getByLabelText(/^Password$/i), 'WrongPass123');
     await userEvent.click(screen.getByRole('button', { name: /Sign In/i }));
 
     expect(await screen.findByRole('alert')).toHaveTextContent('Invalid credentials');
@@ -133,7 +135,7 @@ describe('Authentication & RBAC flows', () => {
     await userEvent.type(screen.getByLabelText(/Date of Birth/i), '1995-05-10');
     await userEvent.selectOptions(screen.getByLabelText(/Gender/i), 'female');
     await userEvent.type(screen.getByLabelText(/Email/i), 'nadia@demo.ortho.local');
-    await userEvent.type(screen.getByLabelText(/Password/i), 'Test@12345');
+    await userEvent.type(screen.getByLabelText(/^Password$/i), 'Test@12345');
     await userEvent.click(screen.getByRole('button', { name: /Create Account/i }));
 
     await waitFor(() => {
@@ -186,5 +188,78 @@ describe('Authentication & RBAC flows', () => {
       </MemoryRouter>,
     );
     expect(screen.getByText('Safe Dashboard')).toBeInTheDocument();
+  });
+
+  it('toggles password visibility with the eye button without submitting', async () => {
+    render(
+      <MemoryRouter>
+        <LoginPage />
+      </MemoryRouter>,
+    );
+    const field = screen.getByLabelText(/^Password$/i);
+    expect(field).toHaveAttribute('type', 'password');
+    await userEvent.click(screen.getByRole('button', { name: 'Show password' }));
+    expect(field).toHaveAttribute('type', 'text');
+    await userEvent.click(screen.getByRole('button', { name: 'Hide password' }));
+    expect(field).toHaveAttribute('type', 'password');
+    expect(mockedAuthApi.login).not.toHaveBeenCalled();
+  });
+
+  it('opens the reset page from "Forgot password?" carrying the typed email', async () => {
+    render(
+      <MemoryRouter initialEntries={['/login']}>
+        <Routes>
+          <Route path="/login" element={<LoginPage />} />
+          <Route path="/reset-password" element={<ResetPasswordPage />} />
+        </Routes>
+      </MemoryRouter>,
+    );
+    await userEvent.type(screen.getByLabelText(/Email Address/i), 'omar@demo.ortho.local');
+    await userEvent.click(screen.getByRole('link', { name: /Forgot password\?/i }));
+    expect(await screen.findByRole('heading', { name: 'Reset Password' })).toBeInTheDocument();
+    expect(screen.getByLabelText(/^Email$/i)).toHaveValue('omar@demo.ortho.local');
+  });
+
+  it('resets a password after checking that both new passwords match', async () => {
+    // A session held by this browser must not survive the reset.
+    useAuthStore.setState({
+      user: { user_id: 9, email: 'omar@demo.ortho.local', role: 'patient' } as never,
+      accessToken: 'old-token',
+      isAuthenticated: true,
+    });
+    mockedAuthApi.resetPassword.mockResolvedValueOnce(
+      axiosOk({ message: 'Password has been reset. You can now sign in.' }),
+    );
+    render(
+      <MemoryRouter initialEntries={['/reset-password']}>
+        <Routes>
+          <Route path="/reset-password" element={<ResetPasswordPage />} />
+          <Route path="/login" element={<div>Login Screen</div>} />
+        </Routes>
+      </MemoryRouter>,
+    );
+
+    await userEvent.type(screen.getByLabelText(/^Email$/i), 'omar@demo.ortho.local');
+    await userEvent.type(screen.getByLabelText(/^New Password$/i), 'NewPass@2026');
+    await userEvent.type(screen.getByLabelText(/^Confirm Password$/i), 'NewPass@2027');
+    expect(screen.getByText('Passwords do not match.')).toBeInTheDocument();
+    await userEvent.click(screen.getByRole('button', { name: /^Reset Password$/i }));
+    expect(await screen.findByRole('alert')).toHaveTextContent('Passwords do not match.');
+    expect(mockedAuthApi.resetPassword).not.toHaveBeenCalled();
+
+    await userEvent.clear(screen.getByLabelText(/^Confirm Password$/i));
+    await userEvent.type(screen.getByLabelText(/^Confirm Password$/i), 'NewPass@2026');
+    await userEvent.click(screen.getByRole('button', { name: /^Reset Password$/i }));
+
+    expect(await screen.findByRole('status')).toHaveTextContent(/Password has been reset/);
+    expect(mockedAuthApi.resetPassword).toHaveBeenCalledWith({
+      email: 'omar@demo.ortho.local',
+      new_password: 'NewPass@2026',
+      confirm_password: 'NewPass@2026',
+    });
+    expect(useAuthStore.getState().isAuthenticated).toBe(false);
+    expect(useAuthStore.getState().accessToken).toBeNull();
+    await userEvent.click(screen.getByRole('button', { name: /Back to Sign In/i }));
+    expect(screen.getByText('Login Screen')).toBeInTheDocument();
   });
 });

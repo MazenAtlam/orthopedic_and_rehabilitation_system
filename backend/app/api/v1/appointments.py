@@ -36,7 +36,14 @@ from app.schemas import (
     pagination,
     require_object,
 )
-from app.services import appointments_overlap, iso_utc, times_overlap, utc
+from app.services import (
+    appointments_overlap,
+    is_past_day,
+    is_past_instant,
+    iso_utc,
+    times_overlap,
+    utc,
+)
 
 appointments_bp = Blueprint("appointments", __name__, url_prefix="/appointments")
 appointments_bp.before_request(load_actor)
@@ -101,6 +108,22 @@ def _parse_window(
     if start is not None and end is not None and end <= start:
         errors.append(
             FieldError("end_time", "Must be after start_time.", "out_of_range")
+        )
+    if start is not None and "start_time" in payload and is_past_day(start):
+        errors.append(
+            FieldError(
+                "start_time",
+                "Appointments cannot be booked on a past date.",
+                "out_of_range",
+            )
+        )
+    elif start is not None and "start_time" in payload and is_past_instant(start):
+        errors.append(
+            FieldError(
+                "start_time",
+                "This time has already passed. Choose a later slot.",
+                "out_of_range",
+            )
         )
     return start, end
 

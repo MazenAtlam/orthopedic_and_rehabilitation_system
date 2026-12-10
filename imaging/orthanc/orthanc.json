@@ -1,0 +1,15 @@
+{
+  "Name": "HCIS Orthanc",
+  "RemoteAccessAllowed": true,
+  "AuthenticationEnabled": true,
+  "DicomWeb": {
+    "Enable": true,
+    "Root": "/dicom-web/",
+    "EnableWado": true,
+    "StudiesMetadata": "Full",
+    "SeriesMetadata": "Full"
+  },
+  "OHIF": {
+    "DataSource": "dicom-web"
+  }
+}

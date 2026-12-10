@@ -1,0 +1,61 @@
+{
+  "gaussian_smoothing": {
+    "light": {
+      "sigma": 1.0,
+      "radius": 3
+    },
+    "strong": {
+      "sigma": 2.0,
+      "radius": 6
+    },
+    "rule": "radius = ceil(3 * sigma); weights exp(-k^2 / (2 sigma^2)), normalized to sum 1; separable: rows first, then columns"
+  },
+  "unsharp_mask": {
+    "default": {
+      "sigma": 2.0,
+      "radius": 6,
+      "amount": 1.0,
+      "threshold": 0
+    },
+    "strong": {
+      "sigma": 2.0,
+      "radius": 6,
+      "amount": 1.5,
+      "threshold": 0
+    },
+    "rule": "blur = gaussian(sigma); out = orig + amount * (orig - blur) where |orig - blur| >= threshold, else orig"
+  },
+  "median": {
+    "default": {
+      "size": 3
+    },
+    "strong": {
+      "size": 5
+    },
+    "rule": "median of the size x size neighbourhood (odd count, exact)"
+  },
+  "window_level_8bit_display": {
+    "original": {
+      "center": 128,
+      "width": 256
+    },
+    "bone": {
+      "center": 170,
+      "width": 140
+    },
+    "soft_tissue": {
+      "center": 80,
+      "width": 120
+    },
+    "high_contrast": {
+      "center": 128,
+      "width": 128
+    },
+    "rule": "DICOM PS3.3 C.11.2.1.2 LINEAR on 0..255 values: x <= c - 0.5 - (w - 1) / 2 -> 0; x > c - 0.5 + (w - 1) / 2 -> 255; else ((x - (c - 0.5)) / (w - 1) + 0.5) * 255. center 128 / width 256 is the identity.",
+    "note": "Display presets for CR/DX radiographs shown as 8-bit images. If the DICOM file has Window Center/Width, use those as the default. CT Hounsfield presets (e.g. bone 2000/300) do not apply to CR/DX."
+  },
+  "conventions": {
+    "border": "reflect (BORDER_REFLECT_101)",
+    "rounding": "floor(v + 0.5), clamp 0..255, only once at the end"
+  }
+}

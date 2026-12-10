@@ -185,3 +185,134 @@ def test_auth_events_are_audited(
 
     actions = set(db.session.scalars(select(AuditLog.action)).all())
     assert {"login", "token_refreshed", "logout"}.issubset(actions)
+
+
+def test_reset_password_changes_password(client: FlaskClient, seed: SeedData) -> None:
+    response = client.post(
+        "/api/v1/auth/reset-password",
+        json={
+            "email": seed.patient1_email.upper(),
+            "new_password": "NewPass@2026",
+            "confirm_password": "NewPass@2026",
+        },
+    )
+    assert response.status_code == 200, response.get_json()
+    assert login(client, seed.patient1_email).status_code == 401
+    assert login(client, seed.patient1_email, "NewPass@2026").status_code == 200
+    actions = db.session.scalars(
+        select(AuditLog.action).where(AuditLog.user_id == seed.patient1_user_id)
+    ).all()
+    assert "password_reset" in actions
+
+
+def test_reset_password_rejects_mismatch_and_short(
+    client: FlaskClient, seed: SeedData
+) -> None:
+    body = assert_error(
+        client.post(
+            "/api/v1/auth/reset-password",
+            json={
+                "email": seed.patient1_email,
+                "new_password": "short",
+                "confirm_password": "different",
+            },
+        ),
+        422,
+        "validation_failed",
+    )
+    fields = {item["field"] for item in body["error"]["details"]}
+    assert "new_password" in fields
+    body = assert_error(
+        client.post(
+            "/api/v1/auth/reset-password",
+            json={
+                "email": seed.patient1_email,
+                "new_password": "NewPass@2026",
+                "confirm_password": "NewPass@2027",
+            },
+        ),
+        422,
+        "validation_failed",
+    )
+    assert body["error"]["details"][0]["field"] == "confirm_password"
+    assert login(client, seed.patient1_email).status_code == 200
+
+
+def test_reset_password_unknown_email_then_lock(client: FlaskClient) -> None:
+    payload = {
+        "email": "nobody@hcis.test",
+        "new_password": "NewPass@2026",
+        "confirm_password": "NewPass@2026",
+    }
+    assert_error(
+        client.post("/api/v1/auth/reset-password", json=payload),
+        404,
+        "email_not_found",
+    )
+    statuses = [
+        client.post("/api/v1/auth/reset-password", json=payload).status_code
+        for _ in range(6)
+    ]
+    assert statuses[-1] == 429
+
+
+def test_reset_password_signs_out_every_existing_session(
+    app: Flask, client: FlaskClient, seed: SeedData
+) -> None:
+    """After a reset, old access, refresh and viewer tokens stop working at once;
+    only the new password can sign in."""
+    from app.auth.viewer import is_request_allowed, issue_viewer_token
+
+    # Browser A is signed in: access token + refresh cookie + a viewer cookie.
+    signed_in = login(client, seed.patient1_email)
+    assert signed_in.status_code == 200
+    old_access = {"Authorization": f"Bearer {signed_in.get_json()['access_token']}"}
+    assert client.get("/api/v1/profile", headers=old_access).status_code == 200
+    with app.test_request_context():
+        viewer_cookie = issue_viewer_token(seed.patient1_user_id, 1, "1.2.3")
+        assert is_request_allowed(
+            "/dicom-web/studies/1.2.3/series", {"vt_1": viewer_cookie}
+        )
+
+    # Browser B resets the password.
+    other_browser = app.test_client()
+    reset = other_browser.post(
+        "/api/v1/auth/reset-password",
+        json={
+            "email": seed.patient1_email,
+            "new_password": "NewPass@2026",
+            "confirm_password": "NewPass@2026",
+        },
+    )
+    assert reset.status_code == 200, reset.get_json()
+
+    # Browser A is signed out everywhere, immediately.
+    assert_error(client.get("/api/v1/profile", headers=old_access), 401, "login")
+    assert_error(client.post("/api/v1/auth/refresh"), 401, "login")
+    with app.test_request_context():
+        assert not is_request_allowed(
+            "/dicom-web/studies/1.2.3/series", {"vt_1": viewer_cookie}
+        )
+
+    # Only the new password works.
+    assert login(client, seed.patient1_email).status_code == 401
+    fresh = login(client, seed.patient1_email, "NewPass@2026")
+    assert fresh.status_code == 200
+    new_access = {"Authorization": f"Bearer {fresh.get_json()['access_token']}"}
+    assert client.get("/api/v1/profile", headers=new_access).status_code == 200
+    assert client.post("/api/v1/auth/refresh").status_code == 200
+
+
+def test_token_without_password_version_is_rejected(
+    app: Flask, client: FlaskClient, seed: SeedData
+) -> None:
+    """Tokens minted without the pwv claim (or before this rule) cannot be used."""
+    from flask_jwt_extended import create_access_token
+
+    with app.app_context():
+        legacy = create_access_token(identity=str(seed.patient1_user_id))
+    assert_error(
+        client.get("/api/v1/profile", headers={"Authorization": f"Bearer {legacy}"}),
+        401,
+        "login",
+    )

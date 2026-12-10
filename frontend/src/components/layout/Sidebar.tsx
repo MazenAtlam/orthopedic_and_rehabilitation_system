@@ -10,6 +10,8 @@ import {
   Dumbbell,
   Users,
   LogOut,
+  UserCircle2,
+  Contact,
 } from 'lucide-react';
 import { queryClient } from '../../api/queryClient';
 import { authApi } from '../../api/endpoints';
@@ -43,6 +45,12 @@ const NAV_ITEMS: NavItem[] = [
     roles: ['admin', 'staff', 'patient'],
   },
   {
+    label: 'Patients',
+    to: '/patients',
+    icon: <Contact className="w-4 h-4" />,
+    roles: ['staff'],
+  },
+  {
     label: 'Musculoskeletal EMR',
     to: '/clinical-emr',
     icon: <FileText className="w-4 h-4" />,
@@ -64,6 +72,12 @@ const NAV_ITEMS: NavItem[] = [
     label: 'Billing & ICD-10',
     to: '/billing',
     icon: <CreditCard className="w-4 h-4" />,
+    roles: ['admin', 'staff', 'patient'],
+  },
+  {
+    label: 'My Profile',
+    to: '/profile',
+    icon: <UserCircle2 className="w-4 h-4" />,
     roles: ['admin', 'staff', 'patient'],
   },
 ];
