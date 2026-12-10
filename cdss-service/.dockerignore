@@ -1,5 +1,10 @@
-__pycache__/
-*.pyc
-.venv/
 .env
 .git
+__pycache__
+.pytest_cache
+.mypy_cache
+models
+overlays
+demo
+tests
+*.md

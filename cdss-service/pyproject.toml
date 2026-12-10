@@ -1,14 +1,32 @@
+[project]
+name = "cdss-service"
+version = "1.0.0"
+description = "Team 03 CDSS fracture detection service (F23)"
+requires-python = ">=3.12"
+
 [tool.black]
 line-length = 88
 target-version = ["py312"]
-extend-exclude = "migrations"
 
 [tool.mypy]
 python_version = "3.12"
+strict = true
+warn_unused_ignores = true
+plugins = ["pydantic.mypy"]
+exclude = ["^build/"]
+
+[[tool.mypy.overrides]]
+# Heavy ML libraries are treated as untyped (Any) on purpose.
+module = ["ultralytics", "ultralytics.*", "torch", "torch.*"]
 ignore_missing_imports = true
-disallow_untyped_defs = true
-exclude = ["migrations/"]
+follow_imports = "skip"
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 addopts = "-ra"
+markers = [
+    "ultralytics: needs torch + ultralytics installed (skipped otherwise)",
+]
+filterwarnings = [
+    "ignore::DeprecationWarning:ultralytics.*",
+]

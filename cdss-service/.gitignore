@@ -1,0 +1,9 @@
+.env
+__pycache__/
+.pytest_cache/
+.mypy_cache/
+overlays/*
+!overlays/.gitkeep
+demo/
+# Weights go through Git LFS or a GitHub Release (plan A9), not plain Git.
+models/*.pt

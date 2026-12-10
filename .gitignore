@@ -34,7 +34,7 @@ npm-debug.log*
 *.dcm
 /data/
 cdss-service/models/*
-cdss-service/dataset/
+cdss-service/training/dataset/
 !cdss-service/models/.gitkeep
 
 # Docker / OS / IDE

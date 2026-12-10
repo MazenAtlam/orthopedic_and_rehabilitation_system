@@ -1,4 +1,7 @@
-black>=24.0
-flake8>=7.0
+-r requirements.txt
+pytest>=8
+responses>=0.25
+black>=24
+flake8>=7
 mypy>=1.10
-pytest>=8.0
+types-requests
