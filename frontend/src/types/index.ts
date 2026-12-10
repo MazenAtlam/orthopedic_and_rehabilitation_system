@@ -38,6 +38,29 @@ export interface Staff {
   phone: string | null;
 }
 
+export interface ProfileResponse {
+  user: User;
+  patient: Patient | null;
+  staff: Staff | null;
+}
+
+export type ProfileUpdatePayload = Partial<
+  Pick<
+    Patient,
+    | 'full_name'
+    | 'birth_date'
+    | 'gender'
+    | 'phone'
+    | 'address'
+    | 'national_id'
+    | 'emergency_contact'
+  >
+> & {
+  specialty?: string | null;
+  email?: string;
+  current_password?: string;
+};
+
 export interface Appointment {
   appointment_id: number;
   patient_id: number;
@@ -115,7 +138,7 @@ export interface Scan {
   patient_id: number;
   record_id?: number | null;
   study_uid: string;
-  orthanc_id: string;
+  orthanc_id?: string;
   modality: string | null;
   body_part: string | null;
   study_date: string | null;
@@ -123,6 +146,10 @@ export interface Scan {
   uploaded_at: string;
 }
 
+/**
+ * One AI box. x, y = top-left corner; w, h = size. All are fractions (0..1) of
+ * the original image width and height, with x + w <= 1 and y + h <= 1.
+ */
 export interface Detection {
   label: 'fracture';
   confidence: number;
@@ -132,12 +159,16 @@ export interface Detection {
   h: number;
 }
 
+/** GET /scans/:id/cdss-result (see docs/cdss-contract/CDSS_Screen_Contract_F24.md). */
 export interface CdssResult {
   result_id: number;
   scan_id: number;
   model_version: string;
+  /** "Possible fracture (N regions)" or "No fracture detected" (D10). */
   finding: string | null;
+  /** Highest box confidence, or null when there are no boxes (D3). */
   confidence: number | null;
+  /** Sorted by confidence, highest first. */
   detections: Detection[];
   image_width: number | null;
   image_height: number | null;
@@ -145,12 +176,15 @@ export interface CdssResult {
   review_status: 'pending' | 'accepted' | 'rejected';
   reviewed_by?: number | null;
   created_at: string;
+  /** Authenticated overlay PNG (C4). */
+  overlay_url: string;
 }
 
 export interface ScanAnnotation {
   annotation_id: number;
   scan_id: number;
   created_by: number;
+  /** bbox = an AI box copied in when a clinician accepted a CDSS result. */
   type: 'arrow' | 'length' | 'angle' | 'note' | 'bbox';
   data: Record<string, unknown>;
   note: string | null;

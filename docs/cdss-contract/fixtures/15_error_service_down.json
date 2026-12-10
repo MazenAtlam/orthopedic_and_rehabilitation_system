@@ -1,0 +1,12 @@
+{
+  "request": "POST /api/v1/scans/2/analyze",
+  "as": "staff",
+  "status": 502,
+  "note": "CDSS service down or timed out. Show error.message; offer retry.",
+  "body": {
+    "error": {
+      "code": "cdss_unavailable",
+      "message": "The CDSS inference service is currently unreachable."
+    }
+  }
+}

@@ -1,4 +1,5 @@
 import React from 'react';
+import { Link } from 'react-router-dom';
 import { useAuthStore } from '../../store/authStore';
 
 export const TopNavbar: React.FC = () => {
@@ -16,10 +17,14 @@ export const TopNavbar: React.FC = () => {
         {user?.specialty && <span className="text-xs text-slate-500">• {user.specialty}</span>}
       </div>
 
-      <div className="text-right">
+      <Link
+        to="/profile"
+        title="View and edit your profile"
+        className="text-right rounded-lg px-2 py-1 hover:bg-slate-50"
+      >
         <p className="text-sm font-medium text-slate-900">{user?.full_name || user?.email}</p>
         <p className="text-xs text-slate-500">{user?.email}</p>
-      </div>
+      </Link>
     </header>
   );
 };

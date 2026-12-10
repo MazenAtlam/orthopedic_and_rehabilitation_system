@@ -5,6 +5,7 @@ import { queryClient } from '../../api/queryClient';
 import { extractApiError } from '../../api/client';
 import { authApi } from '../../api/endpoints';
 import { useAuthStore } from '../../store/authStore';
+import { PasswordInput } from '../../components/ui/PasswordInput';
 
 export const RegisterPage: React.FC = () => {
   const [fullName, setFullName] = useState('');
@@ -139,9 +140,8 @@ export const RegisterPage: React.FC = () => {
             <label htmlFor="reg-password" className="block text-xs font-medium text-slate-700 mb-1">
               Password
             </label>
-            <input
+            <PasswordInput
               id="reg-password"
-              type="password"
               required
               minLength={8}
               value={password}

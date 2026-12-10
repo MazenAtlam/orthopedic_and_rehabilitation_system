@@ -1,0 +1,12 @@
+{
+  "request": "POST /api/v1/scans/5/analyze",
+  "as": "staff",
+  "status": 422,
+  "note": "Show error.message as is. Nothing was stored.",
+  "body": {
+    "error": {
+      "code": "value",
+      "message": "Unsupported modality 'CT': only CR and DX radiographs are supported"
+    }
+  }
+}

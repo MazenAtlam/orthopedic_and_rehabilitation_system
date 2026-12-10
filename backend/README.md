@@ -15,6 +15,9 @@ Unified Flask + SQLAlchemy ORM backend for Phase 2 (F01–F14 & B1) and Phase 3 
 | ICD-10 coding (B1) | Catalogue lookup (`GET /api/v1/icd10?q=`), diagnosis and invoice coding, and diagnosis breakdown in patient reports. |
 | HL7 FHIR R4 (F14) | Capability statement (`GET /api/v1/fhir/metadata`), search (`GET /api/v1/fhir/<ResourceType>`), read (`GET /api/v1/fhir/<ResourceType>/<id>`), create (`POST /api/v1/fhir/<ResourceType>`), and `OperationOutcome` errors across all 13 mapped resources. |
 | Imaging & CDSS (F23 + persistence adapter) | Fracture-detection analysis, clinician review (atomic copy-on-accept to `bbox` annotations), and authenticated Orthanc/overlay image streaming (`app/api/v1/cdss.py`, `app/services/cdss_client.py`, `app/services/imaging.py`). |
+| Imaging (F16, F21, B2) | DICOM upload checked with PyDICOM and stored in Orthanc (`POST /api/v1/scans`), study list, 10-minute per-study viewer cookies checked by Nginx `auth_request` (`/api/v1/viewer/authorize`), and measurements/notes (`app/api/v1/imaging.py`, `app/auth/viewer.py`, `app/services/pacs.py`). |
+| Account self-service | Reset password by email (`POST /api/v1/auth/reset-password`; ends every existing session through the `pwv` password-version claim in all tokens) and own profile view/edit (`GET`/`PUT /api/v1/profile`). |
+| Time rule | Timestamps are stored, compared and returned in UTC. Appointments cannot start on a past UTC date or at a time that has already passed, and availability never offers a started slot. |
 
 ## Backend checks
 

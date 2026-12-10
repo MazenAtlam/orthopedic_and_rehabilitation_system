@@ -8,6 +8,7 @@ from flask.cli import with_appcontext
 from flask_jwt_extended import create_access_token
 from sqlalchemy import select
 
+from app.auth.tokens import PASSWORD_VERSION_CLAIM, password_version
 from app.models import User, UserRole
 from app.utils.common import db
 from scripts.seed import ADMIN, OTHER, PATIENT, PHYSIO, STAFF, THIRD
@@ -35,17 +36,19 @@ def demo_token(role: str) -> None:
         )
     account, expected_role = ACCOUNTS[role]
     with db().connect() as connection:
-        identity = connection.scalar(
-            select(User.user_id).where(
+        row = connection.execute(
+            select(User.user_id, User.password_hash).where(
                 User.email == account,
                 User.role == expected_role,
                 User.is_active.is_(True),
             )
-        )
-    if identity is None:
+        ).one_or_none()
+    if row is None:
         raise click.ClickException("Seed the fictional demo accounts first.")
     token = create_access_token(
-        identity=str(identity), expires_delta=timedelta(minutes=15)
+        identity=str(row.user_id),
+        expires_delta=timedelta(minutes=15),
+        additional_claims={PASSWORD_VERSION_CLAIM: password_version(row.password_hash)},
     )
     click.echo(token)
 

@@ -21,7 +21,10 @@ Reference documents in [`docs/`](docs):
 - [Phase 0 Project Report](docs/Phase%200_Description.pdf) — system overview, tools, team, and code style
 - [Phase 1 System Design](docs/Phase_1_System_Design.pdf) — architecture, ER diagram, data dictionary, APIs, and RBAC
 - [Phase 1 Design Addendum: CDSS Fracture Detection](docs/Phase_1_Design_Changes_CDSS.md) — YOLOv8s detection contract, `cdss_result`/`annotation` schema changes, and FracAtlas split notes
+- [CDSS screen contract (F24)](docs/cdss-contract/CDSS_Screen_Contract_F24.md) — every screen state with real captured API responses (`docs/cdss-contract/fixtures/`)
+- [F20 image enhancement references](docs/f20-references/F20_Image_Enhancement_References.md) — exact filter definitions, window/level presets, reference images and test vectors
 - [Phase 2 Runbook](docs/Runbook%20Orthopedic%20and%20Rehabilitation%20System%20%28Phase%202%29.md) — setup, run instructions, and 70 Normal/Edge test cases
+- [Phase 3 Runbook](docs/Runbook%20Phase%203%20Imaging%20and%20CDSS.md) — imaging stack (Orthanc, OHIF, viewer gateway), CDSS service, and the demo walkthrough
 
 ---
 
@@ -34,7 +37,7 @@ Reference documents in [`docs/`](docs):
 | **Phase 0** | System choice, tools, team roles, repository setup, code style | Done |
 | **Phase 1** | Task division, layered architecture, 17-table ER diagram, API and RBAC design | Done |
 | **Phase 2** | Healthcare system (auth, users, patients, appointments, EMR, rehab, billing, reports, FHIR R4, EMR client) | Done |
-| **Phase 3** | CDSS and DICOM system (Orthanc PACS, OHIF viewer, PyTorch AI model, annotations) | Planned |
+| **Phase 3** | CDSS and DICOM system (Orthanc PACS, OHIF viewer, PyTorch AI model, annotations) | Implemented (final AI weights pending) — see the [Phase 3 runbook](docs/Runbook%20Phase%203%20Imaging%20and%20CDSS.md) |
 | **Phase 4** | Final system integration, user guides, and final presentation | Planned |
 
 ### User roles
@@ -72,13 +75,13 @@ Browser traffic enters through a single Nginx reverse proxy, which routes UI req
 ├── backend/                      # Flask REST API, FHIR R4 module, Alembic migrations, tests
 │   ├── app/                      # api/v1, auth, fhir, models, schemas, services, utils
 │   ├── migrations/               # Alembic database revisions (0001_phase2, 0002_imaging_integrity, 0003_cdss_detections)
-│   ├── scripts/                  # seed.py, load_icd10.py, demo_token.py
+│   ├── scripts/                  # seed.py, load_icd10.py, demo_token.py, make_demo_dicom.py, cdss_e2e.py
 │   └── tests/                    # unit, f01_f08, and PostgreSQL integration suites
 ├── frontend/                     # React + TypeScript clinic web application
 ├── emr-client/                   # Standalone React HL7 FHIR R4 client
 ├── cdss-service/                 # AI / CDSS service (Phase 3)
-├── imaging/                      # Orthanc and OHIF settings (Phase 3)
-├── nginx/default.conf            # Reverse proxy and rate-limiting rules
+├── imaging/orthanc/orthanc.json   # Orthanc DICOMweb + OHIF plugin settings (Phase 3)
+├── nginx/default.conf.template   # Reverse proxy, rate limits, and the OHIF/DICOMweb viewer gate
 ├── database/seed/                # WHO ICD-10 loader guide and local archive cache
 ├── docs/                         # Phase 0/1 reports, Phase 2 runbook, and screenshots/
 ├── docker-compose.yml
@@ -225,7 +228,8 @@ Copy the printed token, open http://localhost:5174, paste it into **Access token
 | Restart backend (clears in-memory failed-login locks) | `docker compose restart backend` |
 | Open PostgreSQL interactive shell | `docker compose exec db psql -U hcis_user -d hcis_db` |
 | Re-run demo seed manually | `docker compose exec backend python -m scripts.seed` |
-| Start Phase 3 imaging placeholders (Orthanc + CDSS) | `docker compose --profile imaging up -d --build` |
+| Start Phase 3 imaging (Orthanc + OHIF + CDSS) | `docker compose --profile imaging up -d --build` |
+| Make a synthetic knee CT series to upload | `docker compose exec backend python -m scripts.make_demo_dicom --out /tmp/demo_dicom` (then `docker compose cp backend:/tmp/demo_dicom ./demo_dicom`) |
 
 ### Troubleshooting
 
@@ -313,7 +317,8 @@ All endpoints live under **`/api/v1`**. Role legend: **`A`** = Admin, **`S`** = 
 - **Authentication:** send `Authorization: Bearer <access_token>` on all endpoints except `/auth/register`, `/auth/login`, `/auth/refresh` (uses the `HttpOnly` `refresh_token_cookie`), and `/health`.
 - **Pagination:** list endpoints accept `?page=` and `?page_size=` (returning `{"items": [...], "page", "page_size", "total"}`) or return a JSON array when unpaged.
 - **Money & dates:** currency values are decimal strings in **EGP** (for example `"300.00"`). Dates use `YYYY-MM-DD`; timestamps use ISO-8601 UTC.
-- **Error format:** REST errors return `{"error": {"code": "...", "message": "...", "details": [...]}}` with status codes `400`, `401`, `403`, `404`, `409`, `422`, `429`, or `503`. FHIR endpoints return `application/fhir+json` `OperationOutcome` resources.
+- **Error format:** REST errors return `{"error": {"code": "...", "message": "...", "details": [...]}}` with status codes `400`, `401`, `403`, `404`, `409`, `422`, `429`, `502` (CDSS service down or timed out), or `503` (Orthanc unavailable during upload). FHIR endpoints return `application/fhir+json` `OperationOutcome` resources.
+- **Time rule:** the API stores, compares and returns every timestamp in UTC (`...Z`). The web app and the EMR client convert instants to the browser's own time zone, detected automatically, only when displaying them, and show the zone name (for example `10:00 AM GMT+2`). Calendar dates (birth date, study date, the clinic date picker) are UTC dates and are never shifted.
 
 ### Phase 2 REST endpoints (`/api/v1`)
 
@@ -322,6 +327,9 @@ All endpoints live under **`/api/v1`**. Role legend: **`A`** = Admin, **`S`** = 
 | **Health** | `GET /health` | Service health check (`{"status": "ok"}`) | Public |
 | **Auth** | `POST /auth/register` | Register a new patient user and patient profile | Public |
 | | `POST /auth/login` | Sign in; returns `access_token` + sets `HttpOnly` refresh cookie | Public |
+| | `POST /auth/reset-password` | Set a new password from `email`, `new_password`, `confirm_password` (prototype: verified by email only; unknown emails count toward a per-IP lock). Every existing session of the account ends immediately: old access, refresh and viewer tokens are rejected, and only the new password signs in | Public |
+| | `GET /profile` | Read the signed-in account with its patient or staff profile | A, S, P |
+| | `PUT /profile` | Edit own profile (patients: demographics; staff: name, phone, specialty; email change needs `current_password`) | A, S, P |
 | | `POST /auth/refresh` | Issue a new access token from the refresh cookie | A, S, P |
 | | `POST /auth/logout` | Revoke current access/refresh tokens and clear cookie | A, S, P |
 | **Users & profiles** | `GET /users` | List user accounts (filterable by `role`, `is_active`, `q`) | A |
@@ -333,7 +341,7 @@ All endpoints live under **`/api/v1`**. Role legend: **`A`** = Admin, **`S`** = 
 | | `GET /staff` | List clinical staff (used when booking appointments) | A, S, P |
 | **Appointments** | `GET /staff/:id/availability` | List free 30-minute UTC slots for `?date=YYYY-MM-DD` | A, S, P |
 | | `GET /appointments` | List appointments (filter by `patient_id`, `staff_id`, `date`, `status`) | A, S, P (own) |
-| | `POST /appointments` | Book an appointment (enforces overlap check) | A, S, P (own) |
+| | `POST /appointments` | Book an appointment (enforces overlap check; a start before today (UTC) or a time that has already passed returns `422`) | A, S, P (own) |
 | | `PATCH /appointments/:id` | Reschedule or update appointment status | A, S, P (own) |
 | | `DELETE /appointments/:id` | Cancel an appointment (`status = cancelled`) | A, S, P (own) |
 | **EMR & Rx** | `GET /patients/:id/records` | List a patient's medical visit history | S, P (own) |
@@ -369,9 +377,9 @@ Send `Accept: application/fhir+json` (and `Content-Type: application/fhir+json` 
 | `GET /fhir/:ResourceType/:id` | Read one mapped FHIR resource (`13` supported resource types) | A, S, P (own) |
 | `POST /fhir/:ResourceType` | Create `Appointment`, `Encounter`, `MedicationRequest`, `CarePlan`, `Procedure`, or `Observation` | S |
 
-### CDSS fracture detection endpoints (`/api/v1`)
+### Phase 3 imaging & CDSS endpoints (`/api/v1`)
 
-Status: **implemented and tested** (Workstream C, plan section 5).
+Status: **implemented and tested** (F16 upload, F21 viewer, B2 notes, F23 CDSS routes).
 
 | Method & path | Description | Roles |
 | --- | --- | --- |
@@ -380,6 +388,11 @@ Status: **implemented and tested** (Workstream C, plan section 5).
 | `PATCH /cdss-results/:id/review` | `{"review_status": "accepted" \| "rejected"}`. `reviewed_by` comes from the JWT; a `reviewed_by` in the body is refused with `422`. Only a `pending` result can be reviewed: any second review is `409` (conditional update, safe under concurrency). Accepting copies boxes to `annotation` | S |
 | `GET /cdss-results/:id/overlay` | Overlay PNG written by the CDSS service (`image/png`, `Cache-Control: no-store`); same visibility rule as `cdss-result`; `404` if the file is missing (the UI can redraw from `detections`). This is the `overlay_url` returned with every result | S, P (own, accepted) |
 | `GET /cdss-results/:id/image?overlay=0\|1` | Orthanc instance preview (`overlay=0`) or the same overlay PNG (`overlay=1`); used by the React viewer | S, P (own, accepted) |
+| `POST /scans` | Upload one study (`multipart/form-data`: one or more `file`, `patient_id`, optional `record_id`). Files are checked with PyDICOM, stored in Orthanc, and the study is registered. Uploading more slices of a registered study adds them. | S |
+| `GET /scans?patient_id=` | List a patient's studies | S, P (own) |
+| `GET /scans/:id/viewer-token` | Set a 10-minute HttpOnly viewer cookie for that study and return `ohif_url` | S, P (own) |
+| `GET /scans/:id/annotations` | Saved measurements and notes | S, P (own) |
+| `POST /scans/:id/annotations` | Save a note, length, angle, or arrow (`type`, `data`, `note`) | S |
 
 #### CDSS service contract & normalized box coordinate convention
 
@@ -410,11 +423,9 @@ Status: **implemented and tested** (Workstream C, plan section 5).
 - **Overlay image naming & access:** any `overlay_path` field returned by the CDSS service is ignored and not persisted. `GET /cdss-results/:id/image?overlay=1` rebuilds the filename from the stored row as `{scan_id}_{model_version}.png` inside `CDSS_OVERLAY_DIR` (bump `model_version` whenever weights or thresholds change). Images are never served as static files and apply the same ownership/acceptance rules as `GET /scans/:id/cdss-result`.
 - **FHIR boundary:** HL7 FHIR R4 `DiagnosticReport` exposes the review status and conclusion text only; bounding-box coordinates are not included in FHIR responses.
 
-### Remaining planned Phase 3 imaging endpoints (`/api/v1`)
+### Viewer gateway (F21)
 
-Defined in [Phase 1 System Design (Table 4)](docs/Phase_1_System_Design.pdf) for F16, F21, and B2:
-- `POST /scans`, `GET /scans?patient_id=`, `GET /scans/:id/viewer-token`
-- `GET /scans/:id/annotations`, `POST /scans/:id/annotations`
+Orthanc is not published to the host. The browser reaches OHIF (`/ohif/`) and DICOMweb (`/dicom-web/`) only through Nginx. Nginx asks the backend (`auth_request`) before every request, and the backend allows only the study UIDs in the caller's valid viewer cookies. Admins cannot see images (RBAC matrix, Table 5). Setup, model training, and the demo walkthrough are in the [Phase 3 runbook](docs/Runbook%20Phase%203%20Imaging%20and%20CDSS.md).
 
 ---
 

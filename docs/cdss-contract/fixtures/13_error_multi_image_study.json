@@ -1,0 +1,12 @@
+{
+  "request": "POST /api/v1/scans/6/analyze",
+  "as": "staff",
+  "status": 422,
+  "note": "D12: only single-image studies. Show error.message.",
+  "body": {
+    "error": {
+      "code": "value",
+      "message": "Multi-image studies are not supported in v1: the study must hold exactly one image instance"
+    }
+  }
+}

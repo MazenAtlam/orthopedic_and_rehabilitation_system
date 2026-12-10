@@ -1,0 +1,38 @@
+{
+  "request": "GET /api/v1/scans/2/cdss-result",
+  "as": "patient",
+  "status": 200,
+  "note": "Patient: accepted result of own scan. No review buttons.",
+  "body": {
+    "result_id": 3,
+    "scan_id": 2,
+    "model_version": "ortho-det-v1.0",
+    "finding": "Possible fracture (2 regions)",
+    "confidence": 0.8136,
+    "detections": [
+      {
+        "h": 0.094118,
+        "w": 0.098353,
+        "x": 0.586955,
+        "y": 0.152757,
+        "label": "fracture",
+        "confidence": 0.8136
+      },
+      {
+        "h": 0.106824,
+        "w": 0.080941,
+        "x": 0.021625,
+        "y": 0.532403,
+        "label": "fracture",
+        "confidence": 0.665
+      }
+    ],
+    "image_width": 1024,
+    "image_height": 1280,
+    "report_text": "AI-assisted result, requires clinician review. Possible fracture in 2 regions.",
+    "review_status": "accepted",
+    "reviewed_by": 1,
+    "created_at": "2026-12-10T16:06:25.929834Z",
+    "overlay_url": "/api/v1/cdss-results/3/overlay"
+  }
+}

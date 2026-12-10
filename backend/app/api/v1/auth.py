@@ -8,6 +8,7 @@ from urllib.parse import urlsplit
 
 from flask import Blueprint, Response, current_app, jsonify, request
 from flask_jwt_extended import (
+    get_jwt,
     get_jwt_identity,
     set_refresh_cookies,
     unset_refresh_cookies,
@@ -20,6 +21,7 @@ from app.auth import (
     claims_for,
     issue_access_token,
     issue_tokens,
+    password_version_matches,
     revoke_current_refresh_token,
     write_audit,
 )
@@ -251,12 +253,86 @@ def login() -> tuple[Response, int]:
     return response, 200
 
 
+@auth_bp.post("/reset-password")
+def reset_password() -> tuple[Response, int]:
+    """Set a new password for an active account identified by its email.
+
+    Prototype flow: the account is verified by email only (no emailed token).
+    Unknown emails count toward a per-IP lock so the endpoint cannot be used
+    to enumerate accounts without limit.
+    """
+    payload = require_object(request.get_json(silent=True))
+    errors: list[FieldError] = []
+    email = collect(errors, lambda: as_email(payload.get("email")))
+    new_password = collect(
+        errors, lambda: as_password(payload.get("new_password"), "new_password")
+    )
+    confirm_password = payload.get("confirm_password")
+    if not isinstance(confirm_password, str) or not confirm_password:
+        errors.append(
+            FieldError("confirm_password", "This field is required.", "required")
+        )
+    elif new_password is not None and confirm_password != new_password:
+        errors.append(
+            FieldError("confirm_password", "Passwords do not match.", "mismatch")
+        )
+    if errors:
+        raise ValidationError(errors)
+    valid_email = cast(str, email)
+    valid_password = cast(str, new_password)
+
+    ip_key = f"reset|{request.remote_addr or ''}"
+    if login_tracker.is_locked(ip_key):
+        raise _lock_error(ip_key)
+
+    user = db.session.scalar(
+        select(User).where(User.email == valid_email, User.is_active.is_(True))
+    )
+    if user is None:
+        login_tracker.record_failure(ip_key)
+        if login_tracker.is_locked(ip_key):
+            raise _lock_error(ip_key)
+        raise ApiError(
+            404, "email_not_found", "No active account is registered with this email."
+        )
+
+    # A new hash changes the password version in every token, so all existing
+    # sessions (other browsers, refresh cookies, viewer cookies) end now and
+    # only the new password can sign in.
+    user.password_hash = bcrypt.generate(valid_password)
+    login_tracker.reset(_attempt_key(valid_email))
+    write_audit("password_reset", "auth", user_id=user.user_id)
+    db.session.commit()
+    response = jsonify(
+        {
+            "message": "Password has been reset. All existing sessions were "
+            "signed out; sign in with the new password."
+        }
+    )
+    unset_refresh_cookies(response)
+    return response, 200
+
+
 @auth_bp.post("/refresh")
 def refresh() -> tuple[Response, int]:
     """Issue a new access token from the refresh cookie."""
     _verify_refresh_origin()
     verify_jwt_in_request(refresh=True, locations=["cookies"])
     user = _active_user_from_identity(get_jwt_identity())
+    if not password_version_matches(get_jwt(), user.password_hash):
+        # The password was changed or reset after this refresh token was issued.
+        revoke_current_refresh_token()
+        db.session.commit()
+        response = jsonify(
+            {
+                "error": {
+                    "code": "login",
+                    "message": "Your session has ended. Please sign in again.",
+                }
+            }
+        )
+        unset_refresh_cookies(response)
+        return response, 401
     access_token = issue_access_token(str(user.user_id), claims_for(user))
     write_audit("token_refreshed", "auth", user_id=user.user_id)
 

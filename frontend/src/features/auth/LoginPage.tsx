@@ -5,6 +5,7 @@ import { queryClient } from '../../api/queryClient';
 import { extractApiError } from '../../api/client';
 import { authApi } from '../../api/endpoints';
 import { useAuthStore } from '../../store/authStore';
+import { PasswordInput } from '../../components/ui/PasswordInput';
 
 export const LoginPage: React.FC = () => {
   const [email, setEmail] = useState('');
@@ -69,15 +70,20 @@ export const LoginPage: React.FC = () => {
             />
           </div>
           <div>
-            <label
-              htmlFor="login-password"
-              className="block text-sm font-medium text-slate-700 mb-1"
-            >
-              Password
-            </label>
-            <input
+            <div className="flex items-center justify-between mb-1">
+              <label htmlFor="login-password" className="block text-sm font-medium text-slate-700">
+                Password
+              </label>
+              <Link
+                to="/reset-password"
+                state={{ email: email.trim() }}
+                className="text-xs text-blue-600 font-medium hover:underline"
+              >
+                Forgot password?
+              </Link>
+            </div>
+            <PasswordInput
               id="login-password"
-              type="password"
               required
               value={password}
               onChange={(e) => setPassword(e.target.value)}

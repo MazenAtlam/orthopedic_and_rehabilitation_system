@@ -110,7 +110,12 @@ services:
     image: nginx:1.27-alpine
     restart: unless-stopped
     volumes:
-      - ./nginx/default.conf:/etc/nginx/conf.d/default.conf:ro
+      # The template is rendered to /etc/nginx/conf.d/default.conf at start-up.
+      - ./nginx/default.conf.template:/etc/nginx/templates/default.conf.template:ro
+    environment:
+      # base64 of "ORTHANC_USER:ORTHANC_PASSWORD"; Nginx sends it to Orthanc for
+      # OHIF/DICOMweb requests that passed the viewer-cookie check (F21).
+      ORTHANC_BASIC_AUTH: ${ORTHANC_BASIC_AUTH:-b3J0aGFuYzpvcnRoYW5j}
     ports:
       - "80:80"
     depends_on:
@@ -125,20 +130,26 @@ services:
       retries: 10
 
   # ======================= Phase 3 only (profile "imaging") =================
+  #   docker compose --profile imaging up -d --build
+  # Orthanc (PACS + DICOMweb + OHIF plugin) is not published to the host:
+  # browsers reach OHIF and DICOMweb only through Nginx, which checks a
+  # short-lived viewer cookie issued by the backend for each study (F21).
   orthanc:
     profiles: ["imaging"]
-    image: orthancteam/orthanc:latest   # TODO Phase 3 (Ahmed): pin an exact version
+    image: orthancteam/orthanc:26.8.2
     restart: unless-stopped
     environment:
-      ORTHANC__NAME: "HCIS Orthanc"
-      ORTHANC__AUTHENTICATION_ENABLED: "true"
       ORTHANC__REGISTERED_USERS: '{"${ORTHANC_USER:-orthanc}": "${ORTHANC_PASSWORD:-orthanc}"}'
       DICOM_WEB_PLUGIN_ENABLED: "true"
+      OHIF_PLUGIN_ENABLED: "true"
+      VERBOSE_STARTUP: "true"
     volumes:
       - orthanc_data:/var/lib/orthanc/db
+      - ./imaging/orthanc/orthanc.json:/etc/orthanc/hcis.json:ro
     ports:
-      - "8042:8042"   # HTTP / DICOMweb
-      - "4242:4242"   # DICOM protocol
+      - "4242:4242"   # DICOM protocol (C-STORE from imaging devices)
+    # default: Nginx (viewer gateway) and the backend (uploads).
+    # imaging_internal: the CDSS service, which has no other network.
     networks: [default, imaging_internal]
 
   # CDSS fracture detection (F23, Mazen). Internal network only: no "ports",

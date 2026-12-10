@@ -10,6 +10,8 @@ import type {
   Patient,
   PatientReport,
   PaymentRecord,
+  ProfileResponse,
+  ProfileUpdatePayload,
   Prescription,
   RehabSession,
   Scan,
@@ -46,6 +48,13 @@ export const authApi = {
       { email, password },
     ),
   logout: () => apiClient.post<{ message: string }>('/auth/logout'),
+  resetPassword: (payload: { email: string; new_password: string; confirm_password: string }) =>
+    apiClient.post<{ message: string }>('/auth/reset-password', payload),
+};
+
+export const profileApi = {
+  get: () => apiClient.get<ProfileResponse>('/profile'),
+  update: (payload: ProfileUpdatePayload) => apiClient.put<ProfileResponse>('/profile', payload),
 };
 
 export const usersApi = {
@@ -215,19 +224,20 @@ export const reportsApi = {
 
 export const imagingApi = {
   uploadScan: (formData: FormData) =>
-    apiClient.post<Scan>('/scans', formData, {
+    apiClient.post<Scan & { instances_uploaded?: number }>('/scans', formData, {
       headers: { 'Content-Type': 'multipart/form-data' },
     }),
   listScans: (patientId: number) =>
     apiClient.get<Scan[]>('/scans', { params: { patient_id: patientId } }),
   getViewerToken: (scanId: number) =>
-    apiClient.get<{ viewer_token: string; ohif_url: string }>(`/scans/${scanId}/viewer-token`),
+    apiClient.get<{ viewer_token: string; ohif_url: string; expires_in?: number }>(
+      `/scans/${scanId}/viewer-token`,
+    ),
   analyzeScan: (scanId: number) => apiClient.post<CdssResult>(`/scans/${scanId}/analyze`),
   getCdssResult: (scanId: number) => apiClient.get<CdssResult>(`/scans/${scanId}/cdss-result`),
   reviewCdssResult: (resultId: number, review_status: 'accepted' | 'rejected') =>
     apiClient.patch<CdssResult>(`/cdss-results/${resultId}/review`, { review_status }),
-  cdssImageUrl: (resultId: number, overlay: 0 | 1 = 0) =>
-    `/cdss-results/${resultId}/image?overlay=${overlay}`,
+  /** Orthanc preview (overlay=0) or the CDSS overlay PNG (overlay=1), same visibility as the result. */
   fetchCdssImageBlob: (resultId: number, overlay: 0 | 1 = 0) =>
     apiClient.get<Blob>(`/cdss-results/${resultId}/image`, {
       params: { overlay },

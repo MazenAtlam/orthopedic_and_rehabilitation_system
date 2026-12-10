@@ -5,6 +5,7 @@ import { extractApiError } from '../../api/client';
 import { usersApi } from '../../api/endpoints';
 import { useAuthStore } from '../../store/authStore';
 import type { StaffType, User, UserRole } from '../../types';
+import { PasswordInput } from '../../components/ui/PasswordInput';
 
 export const UsersPage: React.FC = () => {
   const currentUser = useAuthStore((s) => s.user);
@@ -170,9 +171,8 @@ export const UsersPage: React.FC = () => {
           <label htmlFor="user-password" className="block text-xs font-medium text-slate-700 mb-1">
             Initial Password
           </label>
-          <input
+          <PasswordInput
             id="user-password"
-            type="password"
             required
             minLength={8}
             placeholder="Min 8 characters"

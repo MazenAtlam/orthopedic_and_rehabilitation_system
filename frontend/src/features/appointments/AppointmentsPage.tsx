@@ -5,7 +5,8 @@ import { extractApiError } from '../../api/client';
 import { appointmentsApi, usersApi } from '../../api/endpoints';
 import { usePermissions } from '../../hooks/usePermissions';
 import type { Appointment } from '../../types';
-import { formatDateTime } from '../../utils/formatters';
+import { isPastIsoDate, todayIsoDate } from '../../utils/dates';
+import { formatDateTime, formatTime, userTimeZone } from '../../utils/formatters';
 
 function tomorrowIsoDate(): string {
   const date = new Date(Date.now() + 86400000);
@@ -53,7 +54,7 @@ export const AppointmentsPage: React.FC = () => {
     queryKey: ['availability', effectiveStaffId, slotDate],
     queryFn: async () =>
       (await appointmentsApi.getAvailability(Number(effectiveStaffId), slotDate)).data,
-    enabled: showModal && effectiveStaffId !== '' && Boolean(slotDate),
+    enabled: showModal && effectiveStaffId !== '' && Boolean(slotDate) && !isPastIsoDate(slotDate),
   });
 
   const bookMutation = useMutation({
@@ -91,11 +92,16 @@ export const AppointmentsPage: React.FC = () => {
     onError: (err) => setErrorMessage(extractApiError(err, 'Could not cancel appointment.')),
   });
 
-  const availableSlots = availabilityQuery.data ?? [];
+  const slotDateIsPast = isPastIsoDate(slotDate);
+  const availableSlots = slotDateIsPast ? [] : (availabilityQuery.data ?? []);
   const chosenSlot = selectedSlot || availableSlots[0] || '';
 
   const handleBook = (e: React.FormEvent) => {
     e.preventDefault();
+    if (slotDateIsPast) {
+      setErrorMessage('Appointments cannot be booked on a past date. Choose today or later.');
+      return;
+    }
     if (!effectivePatientId || !effectiveStaffId || !chosenSlot) {
       setErrorMessage('Please select patient, clinician, and an available time slot.');
       return;
@@ -326,19 +332,29 @@ export const AppointmentsPage: React.FC = () => {
                     htmlFor="apt-date"
                     className="block text-xs font-medium text-slate-700 mb-1"
                   >
-                    Clinic Date
+                    Clinic Date (UTC)
                   </label>
                   <input
                     id="apt-date"
                     type="date"
                     required
+                    min={todayIsoDate()}
                     value={slotDate}
+                    aria-invalid={slotDateIsPast}
                     onChange={(e) => {
                       setSlotDate(e.target.value);
                       setSelectedSlot('');
                     }}
-                    className="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm"
+                    className={`w-full px-3 py-2 border rounded-lg text-sm ${
+                      slotDateIsPast ? 'border-rose-400' : 'border-slate-300'
+                    }`}
                   />
+                  {slotDateIsPast && (
+                    <p className="mt-1 text-[11px] text-rose-600">Past dates cannot be booked.</p>
+                  )}
+                  <p className="mt-1 text-[11px] text-slate-500" data-testid="apt-timezone-hint">
+                    Times are shown in your time zone ({userTimeZone()}).
+                  </p>
                 </div>
                 <div>
                   <label
@@ -359,7 +375,7 @@ export const AppointmentsPage: React.FC = () => {
                     ) : (
                       availableSlots.map((slot) => (
                         <option key={slot} value={slot}>
-                          {slot.slice(11, 16)} UTC
+                          {formatTime(slot)}
                         </option>
                       ))
                     )}
@@ -393,7 +409,7 @@ export const AppointmentsPage: React.FC = () => {
                 </button>
                 <button
                   type="submit"
-                  disabled={bookMutation.isPending || availableSlots.length === 0}
+                  disabled={bookMutation.isPending || slotDateIsPast || availableSlots.length === 0}
                   className="px-4 py-2 text-sm bg-blue-600 text-white rounded-lg hover:bg-blue-700 disabled:opacity-60"
                 >
                   {bookMutation.isPending ? 'Booking...' : 'Confirm Booking'}

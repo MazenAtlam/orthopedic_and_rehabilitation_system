@@ -6,6 +6,7 @@ import { afterEach, beforeEach, describe, expect, jest, test } from '@jest/globa
 import { cleanup, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import App from '../src/App.jsx';
+import { formatTime } from '../src/components/PatientRecords.jsx';
 
 function fhirResponse(payload, status = 200) {
   return {
@@ -223,5 +224,16 @@ describe('EMR Client React UI & HL7 FHIR R4 Workspace', () => {
     await waitFor(() => {
       expect(screen.getByRole('alert')).toHaveTextContent(/invalid or expired/i);
     });
+  });
+});
+
+describe('time display', () => {
+  test('shows UTC instants in the viewer time zone and keeps calendar dates', () => {
+    expect(formatTime('2026-11-27T10:00:00Z', 'UTC')).toBe('2026-11-27 10:00 UTC');
+    expect(formatTime('2026-12-10T23:30:00Z', 'Africa/Cairo')).toMatch(
+      /^2026-12-11 01:30 (EET|GMT\+2)$/,
+    );
+    expect(formatTime('2026-11-20')).toBe('2026-11-20');
+    expect(formatTime(undefined)).toBe('—');
   });
 });
