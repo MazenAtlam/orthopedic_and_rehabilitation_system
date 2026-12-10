@@ -36,7 +36,9 @@ services:
     env_file: .env
     environment:
       DATABASE_URL: postgresql+psycopg2://${POSTGRES_USER}:${POSTGRES_PASSWORD}@db:5432/${POSTGRES_DB}
-      CDSS_URL: ${CDSS_URL:-http://cdss-service:8000}
+      CDSS_URL: ${CDSS_URL:-http://cdss-service:5001}
+      CDSS_TIMEOUT: ${CDSS_TIMEOUT:-60}
+      CDSS_SERVICE_KEY: ${CDSS_SERVICE_KEY:-}
       CDSS_OVERLAY_DIR: ${CDSS_OVERLAY_DIR:-/data/cdss/overlays}
       ORTHANC_URL: ${ORTHANC_URL:-http://orthanc:8042}
       ORTHANC_USER: ${ORTHANC_USER:-orthanc}
@@ -49,9 +51,13 @@ services:
       - cdss_overlays:/data/cdss/overlays:ro
     ports:
       - "5000:5000"
+    networks: [default, imaging_internal]
     depends_on:
       db:
         condition: service_healthy
+      cdss-service:
+        condition: service_healthy
+        required: false   # Phase 2 stack (no imaging profile) still starts
     healthcheck:
       test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:5000/api/v1/health')"]
       interval: 10s
@@ -119,10 +125,9 @@ services:
       retries: 10
 
   # ======================= Phase 3 only (profile "imaging") =================
-  # Placeholders. Ahmed (Orthanc/OHIF) and Mazen (CDSS) finish the settings in Phase 3.
   orthanc:
     profiles: ["imaging"]
-    image: orthancteam/orthanc:latest   # TODO Phase 3: pin an exact version
+    image: orthancteam/orthanc:latest   # TODO Phase 3 (Ahmed): pin an exact version
     restart: unless-stopped
     environment:
       ORTHANC__NAME: "HCIS Orthanc"
@@ -134,20 +139,51 @@ services:
     ports:
       - "8042:8042"   # HTTP / DICOMweb
       - "4242:4242"   # DICOM protocol
+    networks: [default, imaging_internal]
 
+  # CDSS fracture detection (F23, Mazen). Internal network only: no "ports",
+  # not routed through Nginx, no internet access. Only the backend calls it.
   cdss-service:
     profiles: ["imaging"]
     build:
       context: ./cdss-service
     restart: unless-stopped
-    env_file: .env
+    # Only the variables this service needs (no env_file: keeps DB and JWT
+    # secrets out of this container).
+    environment:
+      CDSS_SERVICE_KEY: ${CDSS_SERVICE_KEY:-}   # empty -> service refuses to start
+      ORTHANC_URL: ${ORTHANC_URL:-http://orthanc:8042}
+      ORTHANC_USERNAME: ${ORTHANC_USER:-orthanc}
+      ORTHANC_PASSWORD: ${ORTHANC_PASSWORD:-orthanc}
+      CDSS_MODEL_PATH: ${CDSS_MODEL_PATH:-/app/models/model.pt}
+      CDSS_MODEL_CONFIG: ${CDSS_MODEL_CONFIG:-/app/models/config.json}
+      CDSS_OVERLAY_DIR: ${CDSS_OVERLAY_DIR:-/data/cdss/overlays}
+      CDSS_REQUEST_TIMEOUT: ${CDSS_REQUEST_TIMEOUT:-30}
+      CDSS_DETECTOR_BACKEND: ${CDSS_DETECTOR_BACKEND:-ultralytics}
+      CDSS_TORCH_THREADS: ${CDSS_TORCH_THREADS:-2}
+      CDSS_MAX_DICOM_MB: ${CDSS_MAX_DICOM_MB:-100}
+      CDSS_LOG_LEVEL: ${CDSS_LOG_LEVEL:-INFO}
+      DEMO_DIR: /app/demo
     volumes:
-      - ./cdss-service:/app
-      - cdss_overlays:/data/cdss/overlays
-    ports:
-      - "8000:8000"
+      - ./cdss-service/models:/app/models:ro   # model.pt + config.json from Workstream A
+      - ./cdss-service/demo:/app/demo:ro       # test DICOMs for scripts/smoke_test.py (dev only)
+      - cdss_overlays:/data/cdss/overlays      # read-only in the backend
+    networks: [imaging_internal]
     depends_on:
       - orthanc
+    healthcheck:
+      test: ["CMD", "python", "-m", "app.healthcheck"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 90s
+
+networks:
+  default: {}
+  # No internet, no published ports. cdss-service lives only here; backend and
+  # orthanc join it so they can reach each other by name.
+  imaging_internal:
+    internal: true
 
 volumes:
   pgdata:
