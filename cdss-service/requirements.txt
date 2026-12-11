@@ -1,8 +1,8 @@
 # Runtime dependencies of the CDSS service (F23).
 # torch/torchvision are installed separately from the PyTorch CPU index
 # (see Dockerfile) so the image does not pull the multi-GB CUDA build.
-# Pin these to the versions recorded for training (plan section 2) once
-# Workstream A writes them into config.json -> library_versions.
+# Pinned to the versions used to train ortho-det-v1.0
+# (training/artifacts/ortho-det-v1.0/config.json -> library_versions).
 flask==3.1.3
 gunicorn==23.0.0
 pydantic==2.13.5
@@ -14,4 +14,4 @@ pydicom==3.0.2
 pylibjpeg==2.1.0
 pylibjpeg-libjpeg==2.5.0
 pylibjpeg-openjpeg==2.6.0
-ultralytics>=8.3,<9
+ultralytics==8.4.233

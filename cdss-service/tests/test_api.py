@@ -440,3 +440,34 @@ def test_overlay_dir_created_at_startup(
     client: FlaskClient, settings: Settings
 ) -> None:
     assert settings.overlay_dir.is_dir()
+
+
+def test_analyze_keeps_top3_boxes_and_counts_them_d18(
+    settings: Settings, auth: dict[str, str], mocked: responses.RequestsMock
+) -> None:
+    """D18: threshold 0.035 decides; only the 3 most confident boxes are returned,
+    drawn and counted, so 7 raw boxes give "Possible fracture (3 regions)"."""
+    from conftest import write_model_config
+
+    from app.app import create_app
+    from app.orthanc_client import OrthancClient
+
+    write_model_config(settings.model_config_path, conf_threshold=0.035, max_det=3)
+    confs = [0.05, 0.30, 0.04, 0.12, 0.60, 0.036, 0.20]
+    det = FakeDetector(
+        [RawBox(10 * i, 10, 10 * i + 8, 18, c, 0) for i, c in enumerate(confs)]
+    )
+    det.boxes.append(RawBox(200, 10, 208, 18, 0.035, 0))  # equal to threshold: dropped
+    orthanc = OrthancClient(
+        settings.orthanc_url, "orthanc", "orthanc", 5.0, settings.max_dicom_bytes
+    )
+    client = create_app(settings, detector=det, orthanc=orthanc).test_client()
+    orthanc_ok(mocked, make_dicom_bytes(np.zeros((100, 300), dtype=np.uint8)))
+
+    resp = client.post("/internal/analyze", headers=auth, json=BODY)
+    assert resp.status_code == 200, resp.get_json()
+    body = resp.get_json()
+    assert body["finding"] == "Possible fracture (3 regions)"
+    assert body["report_text"].endswith("Possible fracture in 3 regions.")
+    assert [d["confidence"] for d in body["detections"]] == [0.6, 0.3, 0.2]
+    assert body["confidence"] == 0.6

@@ -19,16 +19,17 @@ It implements plan section 4 (B1 to B6). The backend routes (Workstream C) call 
 | Section 7 unit + service tests | `tests/` (140 tests) |
 | Section 9 Docker | `Dockerfile`, `cdss-service` in the root `docker-compose.yml` |
 
-## 2. What is mocked from Workstream A
+## 2. Model from Workstream A: ortho-det-v1.0
 
-| Needed from A | Mock used now | Replace with |
-| --- | --- | --- |
-| `models/model.pt` (A6/A9) | `scripts/make_mock_model.py`: real YOLOv8n, 1 class `fracture`, **random weights**. Loads and runs like the real file; its output means nothing. | Interim checkpoint (A6), then final `best.pt` |
-| `models/config.json` (A7/A9) | Same script, with the real SHA-256 of the mock weights, `model_version = ortho-det-v0.0-mock`, threshold 0.25 | The A9 file |
-| A4 DICOM wrapper output | `scripts/make_demo_dicoms.py`: synthetic radiographs (or your own PNG/JPG with `--images`), MONOCHROME1 twins, compressed, windowed, and invalid files | The A4 demo set |
-| Boxes for UI work (Anas) | `CDSS_DETECTOR_BACKEND=stub`: deterministic fake boxes, no weights needed. `model_version` gets `-stub`, health shows `"backend": "stub"`, startup logs a warning. | Real weights. Never use stub in the demo. |
+The service runs the trained model `ortho-det-v1.0` (YOLOv8s, FracAtlas). Training records, split files and the model card are in `training/` (see `training/README.md`); they are not copied into the Docker image.
 
-**config.json keys the service reads (A9 must write these names):**
+| File | Content |
+| --- | --- |
+| `models/model.pt` | Trained weights, stored with **Git LFS** (`git lfs install`, then `git lfs pull`). SHA-256 `b63ebc09f9cdcd688d0841918c1081b302b40736301ffd43a0f4dc5982cd23b4`. |
+| `models/config.json` | Service form of the training config (`training/artifacts/ortho-det-v1.0/config.json`): threshold 0.035, `max_det` 3 (D18). |
+| `training/artifacts/ortho-det-v1.0/model_card.md` | Data, results, limits. Test set: sensitivity 0.905, specificity 0.588. |
+
+**config.json keys the service reads:**
 
 ```json
 {
@@ -36,16 +37,29 @@ It implements plan section 4 (B1 to B6). The backend routes (Workstream C) call 
   "weights_sha256": "<64 lowercase hex>",
   "imgsz": 640,
   "class_names": ["fracture"],
-  "conf_threshold": 0.31,
+  "conf_threshold": 0.035,
   "nms_iou": 0.7,
-  "max_det": 10,
-  "split_sha256": "...", "library_versions": {...}, "d2_target_sensitivity": 0.90
+  "max_det": 3,
+  "split_sha256": "...", "library_versions": {...}, "d2_target_sensitivity": 0.85
 }
 ```
 
-The first seven are required and validated. Any other key is kept and ignored. The service refuses to start if `weights_sha256` does not match `model.pt`, or if the class names inside the weights differ from `class_names`.
+The first seven are required and validated. Any other key is kept and ignored. The service refuses to start if `weights_sha256` does not match `model.pt`, or if the class names inside the weights differ from `class_names`. The training notebook writes different key names (`image_size`, `confidence_threshold`, `max_detections`); `tests/test_release_config.py` checks that the two files agree.
 
-**Swapping in real weights:** copy `best.pt` to `models/model.pt`, write `config.json` with the new SHA-256 (`sha256sum models/model.pt`) and a bumped `model_version`, then restart the container. No code change.
+**Output rules from the model results:**
+
+- **D18:** `conf_threshold` 0.035 decides whether an image is positive. Only the 3 most confident boxes above it are returned, drawn and counted (`max_det` 3), so the finding reads at most `Possible fracture (3 regions)`.
+- **D19:** the overlay draws box outlines only, with no confidence labels or other text. The `confidence` field stays in the response, but no screen shows it.
+
+**Development stand-ins, still available:**
+
+| Stand-in | Use |
+| --- | --- |
+| `scripts/make_mock_model.py --out /tmp/mock-model` | Random-weight YOLOv8n for tests. It refuses to overwrite the real `models/` files unless given `--force`. |
+| `scripts/make_demo_dicoms.py` | Synthetic radiographs, MONOCHROME1 twins, compressed, windowed and invalid files (used by `smoke_test.py`). The real FracAtlas demo set is in `demo/fracatlas/`. |
+| `CDSS_DETECTOR_BACKEND=stub` | Deterministic fake boxes, no weights. `model_version` gets `-stub`. Never use it in the demo. |
+
+**Swapping in new weights later:** copy the new weights to `models/model.pt`, update `config.json` with the new SHA-256 (`sha256sum models/model.pt`) and a bumped `model_version`, then restart the container. No code change.
 
 ## 3. Choices made here that other workstreams depend on
 
@@ -69,24 +83,24 @@ Python 3.12 or newer.
 cd cdss-service
 python -m venv .venv
 source .venv/bin/activate            # Windows: .venv\Scripts\activate
-pip install --index-url https://download.pytorch.org/whl/cpu torch torchvision
+pip install --index-url https://download.pytorch.org/whl/cpu "torch==2.14.1" torchvision
 pip install -r requirements-dev.txt
 
-python scripts/make_mock_model.py --out models   # mock A artifacts (skip once real ones exist)
+git lfs install && git lfs pull                  # real models/model.pt (ortho-det-v1.0)
 python scripts/make_demo_dicoms.py --out demo    # demo + invalid DICOMs, demo/manifest.csv
 ```
 
 ## 5. Run the tests
 
 ```bash
-pytest -q                                  # all 140 tests, about 10 s on CPU
+pytest -q                                  # all 145 tests, about 10 s on CPU
 pytest -q -m "not ultralytics"             # without torch: unit + service tests only
 black --check app scripts tests wsgi.py
 flake8 app scripts tests wsgi.py
 mypy app scripts tests wsgi.py
 ```
 
-Expected: `140 passed`. flake8 prints nothing. mypy reports `Success: no issues found in 29 source files`.
+Expected: `145 passed` with torch, ultralytics and the LFS weights installed. Without the weights: `144 passed, 1 skipped` (`test_installed_weights_match_config`). flake8 prints nothing. mypy reports `Success: no issues found in 31 source files`.
 
 ### Plan section 7 mapped to tests (for the V-Model log)
 
@@ -98,6 +112,8 @@ Expected: `140 passed`. flake8 prints nothing. mypy reports `Success: no issues 
 | Unit | Compressed transfer syntax decodes | `test_compressed_transfer_syntaxes_decode[RLE, JPEG 2000]` |
 | Unit | Boxes in 0..1, `x+w ≤ 1`, `y+h ≤ 1`, sorted | `test_postprocess::test_converts_*`, `test_x_plus_w_never_exceeds_one_random` (5,000 random boxes), `test_sorted_by_confidence_descending` |
 | Unit | Finding and report: 1 box, several, none (`null`) | `test_finding_and_report_text[0,1,2,7]`, `test_result_without_boxes_has_null_confidence` |
+| Unit | Overlay has no confidence labels or text (D19) | `test_overlay_has_no_confidence_labels_d19` |
+| Unit | Release config matches the training record; weights hash matches | `test_release_config::test_service_config_matches_training_record`, `test_installed_weights_match_config` |
 | Unit | Version / file name rejects `../`, spaces, slashes | `test_overlay_filename_rejects_unsafe_versions` |
 | Unit | Contract schema rejects `Inconclusive` and bad shapes | `test_response_schema_rejects_contract_violations` |
 | Unit | Startup refuses on SHA mismatch / missing weights / bad config | `test_weights_sha_mismatch_refuses_start`, `test_missing_weights_refuses_start`, `test_model_config_rejects_bad_values` |
@@ -111,6 +127,7 @@ Expected: `140 passed`. flake8 prints nothing. mypy reports `Success: no issues 
 | Service | Anonymized copy has no identifying tags; original never fetched | `test_scrub_removes_identifying_and_private_tags`, `test_only_anonymize_endpoint_is_used_never_original_file` |
 | Service | Unexpected error → generic 500, no patient data in logs | `test_unexpected_error_is_generic_500_without_patient_data`, `test_logs_hold_only_request_id_and_timing` |
 | Service | Response matches the section 8 contract, no `overlay_path` | `test_analyze_with_boxes_returns_contract`, `test_analyze_without_boxes_has_null_confidence` |
+| Service | 7 boxes above 0.035 give the top 3 and `Possible fracture (3 regions)` (D18) | `test_analyze_keeps_top3_boxes_and_counts_them_d18` |
 | Integration | DICOM path matches PNG path (A8 parity) | `test_integration_ultralytics::test_dicom_path_matches_png_path` |
 | Integration | Real weights + HTTP Orthanc stand-in, MONOCHROME1 = MONOCHROME2 | `test_end_to_end_over_http` |
 
@@ -135,13 +152,13 @@ export CDSS_SERVICE_KEY="dev-key-0123456789-0123456789-abcdef"
 python -m app.cli health
 python scripts/upload_to_orthanc.py demo/valid/synthetic_00_mono2.dcm   # prints orthanc_id
 python -m app.cli analyze --scan-id 12 --orthanc-id <orthanc_id from above>
-ls overlays/                                                             # 12_ortho-det-v0.0-mock.png
+ls overlays/                                                             # 12_ortho-det-v1.0.png
 python scripts/smoke_test.py --demo demo --orthanc http://127.0.0.1:8042 --cdss http://127.0.0.1:5001
 ```
 
 `smoke_test.py` uploads all 20 manifest cases, checks each status (15 × 200, 5 × 422), validates every 200 against the contract, and checks MONOCHROME1 = MONOCHROME2. It ends with `ALL PASSED`.
 
-With the mock weights, every valid image returns `No fracture detected` (random weights rarely pass 0.25). To see boxes and overlays while you wait for the interim checkpoint, restart terminal 2 with `export CDSS_DETECTOR_BACKEND=stub`.
+With the real weights, synthetic images may or may not get boxes; use `demo/fracatlas/` for meaningful results (`IMG0003395_std.dcm` shows boxes, `IMG0003538_mono1.dcm` shows `No fracture detected`).
 
 The equivalent raw calls (curl):
 
@@ -194,5 +211,5 @@ resp = requests.post(f"{CDSS_URL}/internal/analyze",
 ## 8. Not verified in my build environment
 
 - **Docker image build and the real Orthanc container.** Docker Hub was not reachable from my sandbox. The root compose file passes `docker compose config`, and the same code ran under gunicorn against the Orthanc stand-in (smoke test `ALL PASSED`). Run section 7 once on your machine.
-- **Torch version pinning.** The Dockerfile installs the latest CPU torch. Pin it to the training versions with `--build-arg TORCH_SPEC=...` once A records them.
-- **Real FracAtlas images.** All images here are synthetic. Run `make_demo_dicoms.py --images <test-split files>` for the A4 demo set, then the A8 parity check with the real weights.
+- **Pinned versions.** The Dockerfile installs CPU `torch==2.14.1` and `requirements.txt` pins `ultralytics==8.4.233`, the training versions. The image has not been built with these pins yet; if the CPU wheel is missing for Python 3.12, rebuild with `--build-arg TORCH_SPEC=...`.
+- **Real weights in the service.** The A8 parity check passed in the training notebook (12 demo files). It has not been rerun inside this service with `models/model.pt`; run `smoke_test.py` and the `demo/fracatlas/` files once after `git lfs pull`.

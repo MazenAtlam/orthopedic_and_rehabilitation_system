@@ -1,0 +1,26 @@
+{
+  "model_version": "ortho-det-v1.0",
+  "weights_file": "model.pt",
+  "weights_sha256": "b63ebc09f9cdcd688d0841918c1081b302b40736301ffd43a0f4dc5982cd23b4",
+  "image_size": 640,
+  "class_names": [
+    "fracture"
+  ],
+  "confidence_threshold": 0.035,
+  "threshold_target_used": 0.85,
+  "nms_iou": 0.7,
+  "max_detections": 300,
+  "split_csv_sha256": "5b8d1c4aa1dfb180b3802ed113ca4f3ddca0b96ccbefdc1172d37d60e10ebe94",
+  "library_versions": {
+    "ultralytics": "8.4.233",
+    "torch": "2.14.1+cu130",
+    "pydicom": "3.0.2",
+    "Pillow": "13.0.0",
+    "numpy": "2.4.6",
+    "pandas": "2.2.3",
+    "scikit-learn": "1.6.1",
+    "imagehash": "4.3.2",
+    "matplotlib": "3.10.0"
+  },
+  "seed": 42
+}

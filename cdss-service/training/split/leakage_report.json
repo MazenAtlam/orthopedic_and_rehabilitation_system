@@ -1,0 +1,28 @@
+{
+  "by_split": {
+    "train_unused": 2143,
+    "train": 1148,
+    "val": 408,
+    "test": 291
+  },
+  "by_source": {
+    "capped_1to1": 2143,
+    "seeded": 829,
+    "official": 702,
+    "d7": 316
+  },
+  "excluded_unreadable": 59,
+  "dedup_copies_ignored": 2,
+  "neardup_candidates": 174,
+  "neardup_moved_to_train": 8,
+  "eval_copies_of_train_dropped": 29,
+  "eval_eval_duplicates_dropped": [
+    "IMG0004374",
+    "IMG0004375",
+    "IMG0004376"
+  ],
+  "label_conflicts_dropped": [
+    "IMG0002952",
+    "IMG0004262"
+  ]
+}
