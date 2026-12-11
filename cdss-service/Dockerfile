@@ -18,10 +18,10 @@ RUN apt-get update \
 
 WORKDIR /app
 
-# CPU-only torch keeps the image small (no CUDA). Pin to the versions recorded
-# in models/config.json -> library_versions once training is final, e.g.
-#   docker build --build-arg TORCH_SPEC="torch==2.5.1 torchvision==0.20.1" .
-ARG TORCH_SPEC="torch torchvision"
+# CPU-only torch keeps the image small (no CUDA). Pinned to the torch version
+# used to train ortho-det-v1.0 (training ran the CUDA build 2.14.1+cu130; this
+# is the CPU build of the same release). pip picks the matching torchvision.
+ARG TORCH_SPEC="torch==2.14.1 torchvision"
 RUN pip install --index-url https://download.pytorch.org/whl/cpu ${TORCH_SPEC}
 
 COPY requirements.txt .

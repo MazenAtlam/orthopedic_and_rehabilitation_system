@@ -7,8 +7,9 @@ Creates, in --out (default ./models):
                at a normal threshold it will usually report no fracture.
   config.json  Same keys A9 will produce, with the real SHA-256 of model.pt.
 
-Replace both files with the interim checkpoint (A6) or final weights (A9) as
-soon as they exist. Only model.pt, config.json and model_version change.
+The real ortho-det-v1.0 files now live in models/. This script refuses to
+overwrite a config.json that is not a mock; use another --out folder (for
+example --out /tmp/mock-model) or pass --force on purpose.
 
 Usage:
     python scripts/make_mock_model.py --out models
@@ -59,7 +60,23 @@ def main() -> None:
         action="store_true",
         help="only write config.json, placeholder hash (CDSS_DETECTOR_BACKEND=stub)",
     )
+    p.add_argument(
+        "--force",
+        action="store_true",
+        help="overwrite a real (non-mock) config.json and model.pt in --out",
+    )
     args = p.parse_args()
+    existing = args.out / "config.json"
+    if existing.is_file() and not args.force:
+        try:
+            is_mock = bool(json.loads(existing.read_text()).get("mock"))
+        except (ValueError, AttributeError):
+            is_mock = False
+        if not is_mock:
+            raise SystemExit(
+                f"{existing} holds real model files. Refusing to overwrite them; "
+                "use another --out folder or pass --force."
+            )
     args.out.mkdir(parents=True, exist_ok=True)
 
     if args.config_only:

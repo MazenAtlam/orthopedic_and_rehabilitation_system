@@ -50,8 +50,20 @@ def test_render_keeps_size_and_draws_box() -> None:
     img = render_overlay(rgb, [det])
     assert img.size == (300, 200)
     arr = np.asarray(img)
-    assert (arr[:, :, 0] > 200).sum() > 100  # red box and label drawn
+    assert (arr[:, :, 0] > 200).sum() > 100  # red box outline drawn
     assert np.asarray(render_overlay(rgb, [])).max() == 0  # nothing drawn without boxes
+
+
+def test_overlay_has_no_confidence_labels_d19() -> None:
+    """D19: the overlay never shows a confidence value or any text."""
+    rgb = np.zeros((300, 400, 3), dtype=np.uint8)
+    box = {"label": "fracture", "x": 0.25, "y": 0.4, "w": 0.3, "h": 0.3}
+    low = np.asarray(render_overlay(rgb, [Detection(confidence=0.04, **box)]))
+    high = np.asarray(render_overlay(rgb, [Detection(confidence=0.99, **box)]))
+    assert np.array_equal(low, high)  # the confidence does not change a pixel
+    # Only the outline is drawn: inside the box and above it stay untouched.
+    assert low[135:205, 115:205].max() == 0  # interior of the box
+    assert low[:110, :].max() == 0  # where a label above the box would sit
 
 
 def test_atomic_write_is_readable_by_others_and_leaves_no_temp(tmp_path: Path) -> None:
