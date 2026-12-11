@@ -4,6 +4,7 @@ __pycache__/
 .mypy_cache/
 overlays/*
 !overlays/.gitkeep
-demo/
-# Weights go through Git LFS or a GitHub Release (plan A9), not plain Git.
-models/*.pt
+# Generated synthetic demo files stay local; the FracAtlas demo set is committed.
+demo/*
+!demo/fracatlas/
+# models/model.pt is tracked with Git LFS (see .gitattributes), not plain Git.

@@ -1,0 +1,2 @@
+# Model weights are stored with Git LFS (plan A9). Run `git lfs install` once.
+models/*.pt filter=lfs diff=lfs merge=lfs -text
