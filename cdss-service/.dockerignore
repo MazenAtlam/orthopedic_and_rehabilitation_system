@@ -7,4 +7,5 @@ models
 overlays
 demo
 tests
+training
 *.md

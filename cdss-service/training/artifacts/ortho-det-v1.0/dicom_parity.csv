@@ -1,0 +1,13 @@
+image_id,dicom_file,pixels_equal,png_boxes,dcm_boxes,max_coord_diff,max_conf_diff,ok
+IMG0003395,IMG0003395_std.dcm,True,2,2,0.0,0.0,True
+IMG0003625,IMG0003625_std.dcm,True,0,0,0.0,0.0,True
+IMG0003586,IMG0003586_std.dcm,True,4,4,0.0,0.0,True
+IMG0003519,IMG0003519_std.dcm,True,2,2,0.0,0.0,True
+IMG0003420,IMG0003420_std.dcm,True,7,7,0.0,0.0,True
+IMG0003451,IMG0003451_std.dcm,True,1,1,0.0,0.0,True
+IMG0000502,IMG0000502_std.dcm,True,2,2,0.0,0.0,True
+IMG0003248,IMG0003248_std.dcm,True,1,1,0.0,0.0,True
+IMG0003597,IMG0003597_std.dcm,True,2,2,0.0,0.0,True
+IMG0002819,IMG0002819_std.dcm,True,1,1,0.0,0.0,True
+IMG0003538,IMG0003538_mono1.dcm,True,0,0,0.0,0.0,True
+IMG0001228,IMG0001228_mono1.dcm,True,0,0,0.0,0.0,True
