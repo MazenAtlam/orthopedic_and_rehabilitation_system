@@ -71,7 +71,7 @@ jobs:
     name: Backend - black, flake8, mypy, pytest
     needs: changes
     if: needs.changes.outputs.backend == 'true'
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     defaults:
       run:
         working-directory: backend
