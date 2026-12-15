@@ -159,7 +159,7 @@ def test_patient_list_filters_and_profile_update(
         headers=patient_headers,
         json={
             "full_name": "Patient Updated",
-            "phone": "+15559998888",
+            "phone": "01559998888",
             "address": "12 Clinic Road",
         },
     )
@@ -170,7 +170,7 @@ def test_patient_list_filters_and_profile_update(
     persisted = client.get(
         f"/api/v1/patients/{seed.patient1_id}", headers=patient_headers
     )
-    assert persisted.get_json()["phone"] == "+15559998888"
+    assert persisted.get_json()["phone"] == "01559998888"
 
     invalid = client.put(
         f"/api/v1/patients/{seed.patient1_id}",

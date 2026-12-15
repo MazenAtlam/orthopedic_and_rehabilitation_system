@@ -6,6 +6,7 @@ import { extractApiError } from '../../api/client';
 import { usersApi } from '../../api/endpoints';
 import { formatDate } from '../../utils/formatters';
 import { PatientImagingPanel } from '../imaging/PatientImagingPanel';
+import { ClinicalRecordPanel } from '../record/ClinicalRecordPanel';
 
 function ageFrom(birthDate: string): number | null {
   const born = new Date(`${birthDate}T00:00:00Z`);
@@ -92,6 +93,8 @@ export const PatientChartPage: React.FC = () => {
               </div>
             </dl>
           </div>
+
+          <ClinicalRecordPanel patientId={patient.patient_id} />
 
           <PatientImagingPanel patientId={patient.patient_id} />
         </>

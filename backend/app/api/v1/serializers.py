@@ -25,6 +25,7 @@ def serialize_user(user: User) -> dict[str, Any]:
         "email": user.email,
         "role": user.role.value,
         "is_active": user.is_active,
+        "email_verified": user.email_verified_at is not None,
         "full_name": full_name,
         "staff_type": staff.staff_type.value if staff is not None else None,
         "specialty": staff.specialty if staff is not None else None,

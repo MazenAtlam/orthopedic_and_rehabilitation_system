@@ -1,0 +1,11 @@
+<component name="ProjectRunConfigurationManager">
+  <configuration default="false" name="HCIS: Run all" type="CompoundRunConfigurationType">
+    <toRun name="Backend API (5000)" type="PythonConfigurationType" />
+    <toRun name="CDSS service (5001)" type="PythonConfigurationType" />
+    <toRun name="HL7 EMR listener (MLLP 2576)" type="PythonConfigurationType" />
+    <toRun name="HL7 RIS-LIS gateway (MLLP 2575)" type="PythonConfigurationType" />
+    <toRun name="Web app (5173)" type="js.build_tools.npm" />
+    <toRun name="EMR client (5174)" type="js.build_tools.npm" />
+    <method v="2" />
+  </configuration>
+</component>

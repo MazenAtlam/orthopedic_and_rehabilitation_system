@@ -93,7 +93,7 @@ jobs:
       APP_ENV: testing
       SECRET_KEY: ci-secret-key
       JWT_SECRET_KEY: ci-jwt-secret-key
-      DATABASE_URL: postgresql+psycopg2://hcis_user:hcis_password@localhost:5432/hcis_test
+      ORTHO_TEST_DATABASE_URL: postgresql+psycopg://hcis_user:hcis_password@localhost:5432/hcis_test
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5

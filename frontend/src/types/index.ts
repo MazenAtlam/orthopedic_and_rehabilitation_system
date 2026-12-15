@@ -6,6 +6,7 @@ export interface User {
   email: string;
   role: UserRole;
   is_active: boolean;
+  email_verified?: boolean;
   full_name: string | null;
   staff_type?: StaffType | null;
   specialty?: string | null;
@@ -94,6 +95,19 @@ export interface MedicalRecord {
   icd10_code: string | null;
   icd10_description?: string | null;
   notes?: string | null;
+  /** B3.3: the version an edit must be based on. */
+  version?: number;
+}
+
+export interface RecordHistory {
+  current_version: number;
+  versions: {
+    version: number;
+    change_kind: 'update' | 'restore';
+    changed_by: number;
+    changed_at: string;
+    changes: { field: string; before: string | null; after: string | null }[];
+  }[];
 }
 
 export interface Prescription {
@@ -185,7 +199,8 @@ export interface ScanAnnotation {
   scan_id: number;
   created_by: number;
   /** bbox = an AI box copied in when a clinician accepted a CDSS result. */
-  type: 'arrow' | 'length' | 'angle' | 'note' | 'bbox';
+  type:
+    'arrow' | 'length' | 'angle' | 'note' | 'bbox' | 'area' | 'rectangle' | 'ellipse' | 'freehand';
   data: Record<string, unknown>;
   note: string | null;
   created_at: string;
@@ -230,6 +245,19 @@ export interface Invoice {
   amount_paid?: number | string;
   balance?: number | string;
   status: 'unpaid' | 'partial' | 'paid' | 'cancelled';
+  /** SB1.10: charge linked to a SNOMED diagnosis; held until its coding is confirmed. */
+  diagnosis_id?: number | null;
+  billing_hold?: boolean;
+  /** 2.14 / 4.4: insurer covering part of the invoice. */
+  coverage_id?: number | null;
+  coverage?: {
+    coverage_id: number;
+    payer_name: string;
+    member_id: string;
+    coverage_percent: string;
+    insurer_share: string;
+    patient_share: string;
+  } | null;
   items?: InvoiceItem[];
   payments?: PaymentRecord[];
 }
@@ -292,4 +320,85 @@ export interface FhirBundle<T = Record<string, unknown>> {
   type: string;
   total?: number;
   entry?: FhirBundleEntry<T>[];
+}
+
+export interface DevMailMessage {
+  id: string;
+  kind: 'verify_email' | 'reset_password';
+  to: string;
+  subject: string;
+  html: string;
+  text: string;
+  sent_at: string;
+  delivered_via: string;
+}
+
+export interface DicomQcReport {
+  status: 'pass' | 'warn' | 'fail';
+  checked_instances: number;
+  issues: Array<{ level: 'info' | 'warning' | 'error'; code: string; message: string }>;
+}
+
+export type Hl7Status =
+  'pending' | 'sent' | 'error' | 'retrying' | 'failed' | 'processed' | 'rejected';
+
+export interface Hl7MessageSummary {
+  message_id: number;
+  direction: 'outbound' | 'inbound';
+  message_type: string;
+  control_id: string;
+  sender: string;
+  receiver: string | null;
+  status: Hl7Status;
+  ack_code: string | null;
+  attempts: number;
+  next_attempt_at: string | null;
+  last_error: string | null;
+  patient_id: number | null;
+  trigger: string | null;
+  replay_of: number | null;
+  created_at: string | null;
+  sent_at: string | null;
+}
+
+export interface Hl7Field {
+  position: string;
+  name: string;
+  value: string;
+  components: string[];
+  repetitions: number;
+}
+
+export interface Hl7SegmentNode {
+  index: number;
+  segment: string;
+  description: string;
+  fields: Hl7Field[];
+}
+
+export interface Hl7Issue {
+  level: 'reject' | 'error';
+  code: string;
+  location: string;
+  message: string;
+}
+
+export interface Hl7Parsed {
+  message_type: string;
+  control_id: string;
+  version: string;
+  segments: Hl7SegmentNode[];
+  issues: Hl7Issue[];
+}
+
+export interface Hl7MessageDetail extends Hl7MessageSummary {
+  raw: string;
+  ack_raw: string | null;
+  parsed: Hl7Parsed | { error: string };
+  ack_parsed: Hl7SegmentNode[] | null;
+}
+
+export interface Hl7Stats {
+  counts: Record<'outbound' | 'inbound', Partial<Record<Hl7Status, number>>>;
+  receiver: string | null;
 }

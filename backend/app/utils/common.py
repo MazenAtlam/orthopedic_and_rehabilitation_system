@@ -30,6 +30,23 @@ def utcnow() -> datetime:
     return datetime.now(timezone.utc)
 
 
+def json_numbers(value: Any) -> Any:
+    """Turn Decimal values (from the Decimal-preserving JSON parser or numeric
+    columns) into JSON numbers, recursively. Use it for measurement and AI
+    fields; money keeps its exact decimal-string form elsewhere."""
+    if isinstance(value, Decimal):
+        return (
+            int(value)
+            if value == value.to_integral_value() and "." not in str(value)
+            else float(value)
+        )
+    if isinstance(value, dict):
+        return {key: json_numbers(item) for key, item in value.items()}
+    if isinstance(value, (list, tuple)):
+        return [json_numbers(item) for item in value]
+    return value
+
+
 def clean_row(row: Mapping[Any, Any]) -> dict[str, Any]:
     return {
         str(key): (value.value if isinstance(value, Enum) else value)

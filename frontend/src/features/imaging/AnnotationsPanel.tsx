@@ -17,10 +17,9 @@ const UNITS: Partial<Record<AnnotationType, string>> = { length: 'mm', angle: 'Â
 
 function describeAnnotation(annotation: ScanAnnotation): string {
   if (annotation.type === 'bbox') {
-    const confidence = annotation.data?.confidence;
-    return typeof confidence === 'number'
-      ? `AI box accepted (${Math.round(confidence * 100)}%)`
-      : 'AI box accepted';
+    // C8 / decision D19: AI boxes are shown without a percentage.
+    const label = typeof annotation.data?.label === 'string' ? annotation.data.label : '';
+    return label ? `AI box accepted: ${label}` : 'AI box accepted';
   }
   const value = annotation.data?.value;
   const unit = typeof annotation.data?.unit === 'string' ? annotation.data.unit : '';

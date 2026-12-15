@@ -38,6 +38,7 @@ class DicomSummary:
     modality: str | None
     body_part: str | None
     study_date: date | None
+    accession_number: str | None = None
 
 
 def _tag_text(dataset: Any, keyword: str, limit: int) -> str | None:
@@ -84,6 +85,7 @@ def inspect_dicom(payload: bytes, filename: str = "file") -> DicomSummary:
         modality=_tag_text(dataset, "Modality", 10),
         body_part=_tag_text(dataset, "BodyPartExamined", 50),
         study_date=study_date,
+        accession_number=_tag_text(dataset, "AccessionNumber", 16),
     )
 
 
@@ -93,6 +95,9 @@ class PacsClient(Protocol):
 
     def study_instance_ids(self, orthanc_study_id: str) -> list[str]:
         """Return Orthanc instance ids of a study, ordered by instance number."""
+
+    def instance_file(self, instance_id: str) -> bytes:
+        """Return the original DICOM file of one instance."""
 
 
 class _HttpClient:
@@ -209,6 +214,33 @@ class OrthancClient(_HttpClient):
                 return 0, str(item.get("ID"))
 
         return [str(item["ID"]) for item in sorted(items, key=order) if "ID" in item]
+
+    def list_studies(self) -> list[dict[str, Any]]:
+        """B3.5: every study Orthanc holds, with its UID and instance count."""
+        items = self.json("GET", "/studies?expand")
+        if not isinstance(items, list):
+            raise ApiError(502, "pacs_error", "Invalid Orthanc study list.")
+        out = []
+        for item in items:
+            study_id = str(item.get("ID", ""))
+            instances = self.json("GET", f"/studies/{study_id}/instances")
+            out.append(
+                {
+                    "id": study_id,
+                    "study_uid": (item.get("MainDicomTags") or {}).get(
+                        "StudyInstanceUID"
+                    ),
+                    "instances": len(instances) if isinstance(instances, list) else 0,
+                }
+            )
+        return out
+
+    def instance_file(self, instance_id: str) -> bytes:
+        if not re.fullmatch(r"[0-9a-f-]{1,64}", instance_id):
+            raise ApiError(404, "not_found", "Instance not found in the PACS.")
+        return self.request(
+            "GET", f"/instances/{instance_id}/file", accept="application/dicom"
+        )
 
 
 def pacs_client() -> PacsClient:

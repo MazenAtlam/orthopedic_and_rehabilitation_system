@@ -5,6 +5,7 @@ import { extractApiError } from '../../api/client';
 import { billingApi, clinicalApi, fhirApi, usersApi } from '../../api/endpoints';
 import { usePermissions } from '../../hooks/usePermissions';
 import { formatDate } from '../../utils/formatters';
+import { RecordEditor } from './RecordEditor';
 
 export const ClinicalEmrPage: React.FC = () => {
   const { user, isStaff } = usePermissions();
@@ -340,6 +341,7 @@ export const ClinicalEmrPage: React.FC = () => {
                       </p>
                     )}
                     {rec.notes && <p className="text-slate-700 text-xs">{rec.notes}</p>}
+                    <RecordEditor record={rec} canEdit={isStaff} />
                   </div>
                 ))}
               </div>

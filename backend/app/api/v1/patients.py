@@ -18,11 +18,15 @@ from app.auth import (
 )
 from app.errors import ApiError, FieldError
 from app.extensions import db
+from app.hl7 import events as hl7_events
 from app.models import Gender, Patient
 from app.schemas import (
     ValidationError,
     as_choice,
     as_date,
+    as_emergency_contact,
+    as_national_id,
+    as_person_name,
     as_phone,
     as_text,
     like_pattern,
@@ -61,8 +65,14 @@ def _serialize(patient: Patient) -> dict[str, Any]:
     }
 
 
-def _validate_updates(payload: dict[str, Any]) -> dict[str, Any]:
-    """Validate all submitted profile fields and collect every field error."""
+def _validate_updates(
+    payload: dict[str, Any], current_birth_date: date | None = None
+) -> dict[str, Any]:
+    """Validate all submitted profile fields and collect every field error.
+
+    ``current_birth_date`` lets the national ID check its encoded birth date
+    when the request does not change the date of birth.
+    """
     errors: list[FieldError] = []
     values: dict[str, Any] = {}
 
@@ -73,7 +83,7 @@ def _validate_updates(payload: dict[str, Any]) -> dict[str, Any]:
 
     if "full_name" in payload:
         try:
-            name_value = as_text(payload["full_name"], "full_name", max_length=150)
+            name_value = as_person_name(payload["full_name"], "full_name")
             if name_value is None:
                 raise ValidationError(
                     [FieldError("full_name", "This field is required.", "required")]
@@ -88,6 +98,16 @@ def _validate_updates(payload: dict[str, Any]) -> dict[str, Any]:
             if birth_value is None:
                 raise ValidationError(
                     [FieldError("birth_date", "This field is required.", "required")]
+                )
+            if birth_value < date.today().replace(year=date.today().year - 120):
+                raise ValidationError(
+                    [
+                        FieldError(
+                            "birth_date",
+                            "Age must be 120 years or less.",
+                            "out_of_range",
+                        )
+                    ]
                 )
             if birth_value > date.today():
                 raise ValidationError(
@@ -120,18 +140,34 @@ def _validate_updates(payload: dict[str, Any]) -> dict[str, Any]:
         except ValidationError as exc:
             errors.extend(exc.errors)
 
-    for field, max_length in (
-        ("address", 500),
-        ("national_id", 20),
-        ("emergency_contact", 150),
-    ):
-        if field in payload:
-            try:
-                values[field] = as_text(
-                    payload[field], field, max_length=max_length, required=False
-                )
-            except ValidationError as exc:
-                errors.extend(exc.errors)
+    if "address" in payload:
+        try:
+            values["address"] = as_text(
+                payload["address"],
+                "address",
+                max_length=500,
+                min_length=5,
+                required=False,
+            )
+        except ValidationError as exc:
+            errors.extend(exc.errors)
+
+    if "national_id" in payload:
+        try:
+            values["national_id"] = as_national_id(
+                payload["national_id"],
+                birth_date=values.get("birth_date", current_birth_date),
+            )
+        except ValidationError as exc:
+            errors.extend(exc.errors)
+
+    if "emergency_contact" in payload:
+        try:
+            values["emergency_contact"] = as_emergency_contact(
+                payload["emergency_contact"]
+            )
+        except ValidationError as exc:
+            errors.extend(exc.errors)
 
     if errors:
         raise ValidationError(errors)
@@ -199,11 +235,12 @@ def update_patient(patient_id: int) -> Response:
         raise ApiError(404, "not_found", "The requested patient was not found.")
 
     payload = require_object(request.get_json(silent=True))
-    values = _validate_updates(payload)
+    values = _validate_updates(payload, patient.birth_date)
     for field, value in values.items():
         setattr(patient, field, value)
 
     write_audit("patient_updated", f"patient:{patient_id}")
+    hl7_events.patient_updated(db.session(), patient)
     response = jsonify(_serialize(patient))
     try:
         db.session.commit()

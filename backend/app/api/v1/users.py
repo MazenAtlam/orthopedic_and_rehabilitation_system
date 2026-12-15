@@ -22,6 +22,7 @@ from app.schemas import (
     as_email,
     as_int,
     as_password,
+    as_person_name,
     as_phone,
     as_query_bool,
     as_text,
@@ -37,9 +38,7 @@ MANAGEABLE_ROLES = (UserRole.admin.value, UserRole.staff.value)
 
 def _staff_fields(payload: dict[str, Any], *, required: bool) -> dict[str, Any]:
     """Validate fields used to create or update a staff profile."""
-    full_name = as_text(
-        payload.get("full_name"), "full_name", max_length=150, required=required
-    )
+    full_name = as_person_name(payload.get("full_name"), "full_name", required=required)
     staff_type_value = as_choice(
         payload.get("staff_type"), "staff_type", StaffType, required=required
     )

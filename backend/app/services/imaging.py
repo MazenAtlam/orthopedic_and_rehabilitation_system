@@ -30,7 +30,17 @@ from app.utils.common import ApiError, as_date, as_int, as_text, audit, clean_ro
 
 UID = re.compile(r"(?:0|[1-9][0-9]*)(?:\.(?:0|[1-9][0-9]*))+")
 MODEL_VERSION_RE = re.compile(r"^[A-Za-z0-9.-]{1,50}$")
-ANNOTATION_TYPES = ("arrow", "length", "angle", "note", "bbox")
+ANNOTATION_TYPES = (
+    "arrow",
+    "length",
+    "angle",
+    "note",
+    "bbox",
+    "area",
+    "rectangle",
+    "ellipse",
+    "freehand",
+)
 DETECTION_KEYS = frozenset({"label", "confidence", "x", "y", "w", "h"})
 BBOX_REQUIRED_KEYS = frozenset({"x", "y", "w", "h"})
 MAX_DETECTIONS = 100
@@ -265,7 +275,14 @@ def register_study(
 
 def existing_scan(connection: Connection, scan_id: int) -> int:
     scan_id = as_int(scan_id, "scan_id")
-    if connection.scalar(select(Scan.scan_id).where(Scan.scan_id == scan_id)) is None:
+    if (
+        connection.scalar(
+            select(Scan.scan_id).where(
+                Scan.scan_id == scan_id, Scan.archived_at.is_(None)
+            )
+        )
+        is None
+    ):
         raise ApiError(404, "not-found", "Study not found.")
     return scan_id
 
@@ -430,10 +447,29 @@ def record_annotation(
     scan_id = existing_scan(connection, scan_id)
     kind = payload.get("type")
     if kind not in ANNOTATION_TYPES:
-        raise ApiError(422, "value", "type must be arrow, length, angle, note or bbox.")
+        raise ApiError(
+            422,
+            "value",
+            "type must be one of: " + ", ".join(ANNOTATION_TYPES) + ".",
+        )
     data = payload.get("data")
     if not isinstance(data, dict):
         raise ApiError(422, "value", "data must be a JSON object.")
+    points = data.get("points")
+    if points is not None and not (
+        isinstance(points, list)
+        and len(points) <= 2000
+        and all(
+            isinstance(p, list)
+            and len(p) == 2
+            and all(
+                isinstance(v, (int, float, Decimal)) and not isinstance(v, bool)
+                for v in p
+            )
+            for p in points
+        )
+    ):
+        raise ApiError(422, "value", "data.points must be a list of [x, y] numbers.")
     if kind == "bbox":
         if not BBOX_REQUIRED_KEYS.issubset(data.keys()):
             raise ApiError(

@@ -1,3 +1,4 @@
+import { ExerciseCoach } from '../rehab/ExerciseCoach';
 import React, { useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
@@ -400,6 +401,8 @@ export const RehabPlansPage: React.FC = () => {
           </div>
         </div>
       )}
+
+      {activePlanId && <ExerciseCoach planId={activePlanId} />}
 
       <div className="bg-white rounded-xl border border-slate-200 overflow-hidden">
         <div className="px-5 py-3.5 border-b border-slate-200 flex items-center gap-2 font-semibold text-sm text-slate-900">

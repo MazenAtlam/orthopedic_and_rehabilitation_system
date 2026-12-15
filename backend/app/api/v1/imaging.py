@@ -7,6 +7,8 @@ from __future__ import annotations
 
 from typing import Any
 
+from datetime import datetime, timezone
+
 from flask import Blueprint, Response, current_app, jsonify, request
 from sqlalchemy import select
 
@@ -19,15 +21,24 @@ from app.auth.viewer import (
 )
 from app.errors import ApiError
 from app.extensions import db, limiter
-from app.models import Annotation, Patient, Scan, UserRole
-from app.services.imaging import record_annotation, register_study
+from app.models import Annotation, Patient, Scan, StaffType, UserRole
+from app.services.imaging import record_annotation, register_study, staff_identity
+from app.services.orders import link_scan_by_accession
 from app.services.pacs import inspect_dicom, pacs_client
-from app.utils.common import as_int, audit, clean_row
+from app.services.volume import (
+    VolumeCache,
+    build_volume,
+    describe,
+    encode,
+    quality_report,
+)
+from app.utils.common import as_int, audit, clean_row, json_numbers
 
 imaging_bp = Blueprint("imaging", __name__)
 imaging_bp.before_request(load_actor)
 
 MAX_FILES_PER_UPLOAD = 500
+_volumes = VolumeCache()
 
 
 def _require_staff() -> None:
@@ -45,7 +56,7 @@ def _require_clinical_reader(patient_id: int) -> None:
 
 def _scan_or_404(scan_id: int) -> Scan:
     scan = db.session.get(Scan, scan_id)
-    if scan is None:
+    if scan is None or scan.archived_at is not None:
         raise ApiError(404, "not_found", "Study not found.")
     return scan
 
@@ -62,7 +73,9 @@ def _serialize_scan(scan: Scan | dict[str, Any]) -> dict[str, Any]:
 
 
 def _row(model: Any) -> dict[str, Any]:
-    return clean_row({c.name: getattr(model, c.name) for c in model.__table__.columns})
+    return json_numbers(
+        clean_row({c.name: getattr(model, c.name) for c in model.__table__.columns})
+    )
 
 
 @imaging_bp.post("/scans")
@@ -99,6 +112,12 @@ def upload_scan() -> tuple[Response, int]:
         )
     study_uid = study_uids.pop()
     existing = db.session.scalar(select(Scan).where(Scan.study_uid == study_uid))
+    if existing is not None and existing.archived_at is not None:
+        raise ApiError(
+            409,
+            "conflict",
+            "This study was removed earlier. Ask an administrator to restore it.",
+        )
     if existing is not None and existing.patient_id != patient_id:
         raise ApiError(
             409, "conflict", "This study is already registered to another patient."
@@ -132,8 +151,17 @@ def upload_scan() -> tuple[Response, int]:
             },
         )
         status = 201
+    # PACS broker (4.32): the AccessionNumber in the DICOM header ties the study
+    # to its RIS order, which becomes "completed".
+    linked = link_scan_by_accession(
+        db.session(),
+        db.session.get_one(Scan, row["scan_id"]),
+        first.accession_number,
+        current_actor().user_id,
+    )
     db.session.commit()
     body = _serialize_scan(row)
+    body["order_id"] = linked.order_id if linked is not None else None
     body["instances_uploaded"] = len(payloads)
     return jsonify(body), status
 
@@ -145,10 +173,112 @@ def list_scans() -> Response:
     _require_clinical_reader(patient_id)
     scans = db.session.scalars(
         select(Scan)
-        .where(Scan.patient_id == patient_id)
+        .where(Scan.patient_id == patient_id, Scan.archived_at.is_(None))
         .order_by(Scan.study_date.desc().nulls_last(), Scan.scan_id.desc())
     ).all()
     return jsonify([_serialize_scan(scan) for scan in scans])
+
+
+@imaging_bp.delete("/scans/<int:scan_id>")
+def remove_scan(scan_id: int) -> tuple[str, int]:
+    """Remove a study from the patient's record (doctors only, C6).
+
+    A soft archive: the study leaves every list, the viewer gate and FHIR,
+    while the Orthanc original, CDSS results and the audit trail are kept.
+    """
+    actor = current_actor()
+    if not actor.is_staff or actor.staff_type is not StaffType.doctor:
+        raise ApiError(403, "forbidden", "Only doctors can remove imaging studies.")
+    scan = _scan_or_404(scan_id)
+    scan.archived_by = staff_identity(db.session.connection(), actor.user_id)
+    scan.archived_at = datetime.now(timezone.utc)
+    audit(db.session, "imaging.study.remove", f"scan/{scan.scan_id}")
+    db.session.commit()
+    _volumes.drop(scan.scan_id)
+    return "", 204
+
+
+def _volume_for(scan_id: int):  # type: ignore[no-untyped-def]
+    scan = _scan_or_404(scan_id)
+    _require_clinical_reader(scan.patient_id)
+    orthanc_id = scan.orthanc_id
+    return scan, _volumes.get(
+        scan.scan_id, lambda: build_volume(pacs_client(), orthanc_id)
+    )
+
+
+@imaging_bp.get("/scans/<int:scan_id>/series")
+def scan_series(scan_id: int) -> Response:
+    """DICOM hierarchy, metadata, voxel spacing and display defaults (4.27, 4.28)."""
+    scan, volume = _volume_for(scan_id)
+    audit(db.session, "imaging.study.lab", f"scan/{scan.scan_id}")
+    db.session.commit()
+    body = describe(volume)
+    if not current_actor().is_staff:
+        body.pop("equipment", None)
+    return jsonify(body)
+
+
+@imaging_bp.get("/scans/<int:scan_id>/volume.bin")
+def scan_volume(scan_id: int) -> Response:
+    """Voxel grid for client-side MPR, filters, measurements and 3D rendering."""
+    _scan, volume = _volume_for(scan_id)
+    response = Response(encode(volume), mimetype="application/octet-stream")
+    response.headers["Cache-Control"] = "private, max-age=600"
+    return response
+
+
+def _segmentation(scan_id: int):  # type: ignore[no-untyped-def]
+    from app.services.segmentation import segment_bone
+
+    _require_staff()
+    scan, volume = _volume_for(scan_id)
+    raw = request.args.get("threshold")
+    try:
+        threshold = float(raw) if raw not in (None, "") else None
+    except ValueError as exc:
+        raise ApiError(422, "validation_error", "threshold must be a number.") from exc
+    mask, summary = segment_bone(volume, threshold)
+    return scan, volume, mask, summary
+
+
+@imaging_bp.get("/scans/<int:scan_id>/segmentation")
+def scan_segmentation(scan_id: int) -> Response:
+    """Bone segmentation summary (bonus B2.1)."""
+    scan, _volume, _mask, summary = _segmentation(scan_id)
+    audit(db.session, "imaging.segmentation", f"scan/{scan.scan_id}")
+    db.session.commit()
+    return jsonify(summary)
+
+
+@imaging_bp.get("/scans/<int:scan_id>/segmentation.bin")
+def scan_segmentation_mask(scan_id: int) -> Response:
+    """Bone mask, one byte per voxel on the volume.bin grid, for overlays."""
+    _scan, _volume, mask, _summary = _segmentation(scan_id)
+    return Response(mask.astype("u1").tobytes(), mimetype="application/octet-stream")
+
+
+@imaging_bp.get("/scans/<int:scan_id>/bone.stl")
+def scan_bone_stl(scan_id: int) -> Response:
+    """3D bone model for printing or CAD (bonus B2.2), in millimetres."""
+    from app.services.segmentation import mask_to_stl
+
+    scan, volume, mask, _summary = _segmentation(scan_id)
+    audit(db.session, "imaging.stl_export", f"scan/{scan.scan_id}")
+    db.session.commit()
+    response = Response(mask_to_stl(mask, volume.spacing), mimetype="model/stl")
+    response.headers["Content-Disposition"] = (
+        f'attachment; filename="scan-{scan.scan_id}-bone.stl"'
+    )
+    return response
+
+
+@imaging_bp.get("/scans/<int:scan_id>/qc")
+def scan_quality(scan_id: int) -> Response:
+    """DICOM quality control report (bonus B2.6)."""
+    _require_staff()
+    _scan, volume = _volume_for(scan_id)
+    return jsonify(quality_report(volume))
 
 
 @imaging_bp.get("/scans/<int:scan_id>/viewer-token")
@@ -203,7 +333,46 @@ def create_annotation(scan_id: int) -> tuple[Response, int]:
         db.session.connection(), current_actor().user_id, scan_id, payload
     )
     db.session.commit()
-    return jsonify(row), 201
+    return jsonify(json_numbers(row)), 201
+
+
+def _own_annotation(annotation_id: int) -> Annotation:
+    """Staff may change only annotations they made; AI boxes stay read-only."""
+    _require_staff()
+    item = db.session.get(Annotation, annotation_id)
+    if item is None:
+        raise ApiError(404, "not_found", "Annotation not found.")
+    _scan_or_404(item.scan_id)
+    author = staff_identity(db.session.connection(), current_actor().user_id)
+    if item.created_by != author or item.type.value == "bbox":
+        raise ApiError(403, "forbidden", "You can change only your own measurements.")
+    return item
+
+
+@imaging_bp.patch("/annotations/<int:annotation_id>")
+def update_annotation(annotation_id: int) -> Response:
+    """Edit a measurement's note or label (SB2 edit)."""
+    item = _own_annotation(annotation_id)
+    payload = request.get_json(silent=True)
+    if not isinstance(payload, dict) or "note" not in payload:
+        raise ApiError(422, "value", "Send the new note.")
+    note = payload.get("note")
+    if note is not None and (not isinstance(note, str) or len(note) > 2000):
+        raise ApiError(422, "value", "note must be text up to 2000 characters.")
+    item.note = note.strip() or None if isinstance(note, str) else None
+    audit(db.session, "imaging.annotation.update", f"annotation/{annotation_id}")
+    db.session.commit()
+    return jsonify(_row(item))
+
+
+@imaging_bp.delete("/annotations/<int:annotation_id>")
+def delete_annotation(annotation_id: int) -> tuple[str, int]:
+    """Delete one of your own measurements (SB2 delete)."""
+    item = _own_annotation(annotation_id)
+    db.session.delete(item)
+    audit(db.session, "imaging.annotation.delete", f"annotation/{annotation_id}")
+    db.session.commit()
+    return "", 204
 
 
 # Called by Nginx (auth_request) for every OHIF / DICOMweb request. It uses no

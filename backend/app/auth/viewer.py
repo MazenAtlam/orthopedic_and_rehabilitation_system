@@ -21,7 +21,7 @@ from sqlalchemy import select
 
 from app.auth.tokens import PASSWORD_VERSION_CLAIM, password_version
 from app.extensions import db
-from app.models import User
+from app.models import Scan, User
 
 AUDIENCE = "ortho-viewer"
 COOKIE_PREFIX = "vt_"
@@ -78,6 +78,14 @@ def allowed_studies(cookies: dict[str, str]) -> set[str]:
         if not _still_signed_in(claims):
             continue
         allowed.add(study)
+    if allowed:
+        # A study a doctor removed stops opening at once, even with a live cookie.
+        removed = db.session.scalars(
+            select(Scan.study_uid).where(
+                Scan.study_uid.in_(allowed), Scan.archived_at.is_not(None)
+            )
+        ).all()
+        allowed -= set(removed)
     return allowed
 
 

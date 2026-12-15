@@ -10,7 +10,7 @@ from sqlalchemy import create_engine, inspect, select
 from app import create_app, normalize_database_url
 from app.auth.tokens import password_version
 from app.models import User, metadata
-from scripts.seed import ADMIN, OTHER, PATIENT, STAFF, seed
+from scripts.seed import ADMIN, OTHER, PATIENT, RADIOLOGIST, STAFF, seed
 
 
 @pytest.fixture(scope="session")
@@ -54,7 +54,13 @@ def app():
 @pytest.fixture(scope="session")
 def tokens(app):
     engine = app.extensions["ortho_db"]
-    accounts = {"admin": ADMIN, "staff": STAFF, "patient": PATIENT, "other": OTHER}
+    accounts = {
+        "admin": ADMIN,
+        "staff": STAFF,
+        "radiologist": RADIOLOGIST,
+        "patient": PATIENT,
+        "other": OTHER,
+    }
     with app.app_context(), engine.connect() as connection:
         rows = {
             row.email: row

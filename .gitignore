@@ -46,3 +46,13 @@ Thumbs.db
 .idea/
 .vscode/
 ~$*.xlsx
+
+# Local runtime (portable PostgreSQL, Orthanc data, dev mail outbox, logs)
+/.local/
+/var/
+
+
+
+# Local backups and mail outbox (contain patient data)
+/backups/
+var/

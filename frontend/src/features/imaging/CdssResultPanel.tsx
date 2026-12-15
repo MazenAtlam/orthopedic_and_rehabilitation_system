@@ -7,6 +7,7 @@ import { imagingApi } from '../../api/endpoints';
 import type { CdssResult } from '../../types';
 import { formatDateTime } from '../../utils/formatters';
 import { DetectionOverlay } from './DetectionOverlay';
+import { ExplainPanel } from './ExplainPanel';
 
 interface CdssResultPanelProps {
   scanId: number;
@@ -71,10 +72,6 @@ export const CdssResultPanel: React.FC<CdssResultPanelProps> = ({ scanId, canRev
   const raw = resultQuery.data ?? null;
   // Defence in depth: never show unreviewed AI output to non-clinical users.
   const result = raw && (canReview || raw.review_status === 'accepted') ? raw : null;
-  const confidencePct =
-    result?.confidence != null
-      ? Math.round(Math.max(0, Math.min(1, result.confidence)) * 100)
-      : null;
   const mutationError = analyzeMutation.error || reviewMutation.error;
 
   return (
@@ -116,8 +113,9 @@ export const CdssResultPanel: React.FC<CdssResultPanelProps> = ({ scanId, canRev
         </p>
       )}
 
-      {result && (
-        <div className="space-y-2.5">
+      {/* C3: one row. Annotated image on the left, finding and review on the right. */}
+      <div className={result ? 'grid md:grid-cols-2 gap-4 items-start' : ''}>
+        {result && (
           <DetectionOverlay
             resultId={result.result_id}
             detections={result.detections ?? []}
@@ -126,103 +124,98 @@ export const CdssResultPanel: React.FC<CdssResultPanelProps> = ({ scanId, canRev
               (result.detections ?? []).length > 0 ? () => setShowBoxes((v) => !v) : undefined
             }
           />
-          <p className="text-[11px] font-semibold text-amber-700" data-testid="cdss-disclaimer">
-            {CDSS_DISCLAIMER}
-          </p>
-          <div>
-            <p className="text-[11px] uppercase font-semibold text-slate-500">Finding</p>
-            <p className="text-sm font-semibold text-slate-900">{result.finding || 'No finding'}</p>
-          </div>
-          {confidencePct != null && (
-            <div>
-              <div className="flex justify-between text-[11px] text-slate-500 mb-1">
-                <span>Model confidence</span>
-                <span className="font-semibold text-slate-700">{confidencePct}%</span>
+        )}
+        <div className="space-y-3" data-testid="cdss-finding-column">
+          {result && (
+            <div className="space-y-2.5">
+              <p className="text-[11px] font-semibold text-amber-700" data-testid="cdss-disclaimer">
+                {CDSS_DISCLAIMER}
+              </p>
+              <div>
+                <p className="text-[11px] uppercase font-semibold text-slate-500">Finding</p>
+                <p className="text-sm font-semibold text-slate-900">
+                  {result.finding || 'No finding'}
+                </p>
+                {(result.detections ?? []).length > 0 && (
+                  <p className="text-xs text-slate-600 mt-0.5">
+                    {(result.detections ?? []).length} region
+                    {(result.detections ?? []).length === 1 ? '' : 's'} marked on the image
+                  </p>
+                )}
               </div>
-              <div
-                className="h-2 rounded-full bg-slate-100 overflow-hidden"
-                role="meter"
-                aria-label="Model confidence"
-                aria-valuemin={0}
-                aria-valuemax={100}
-                aria-valuenow={confidencePct}
-              >
-                <div
-                  className="h-full rounded-full bg-indigo-500"
-                  style={{ width: `${confidencePct}%` }}
-                />
-              </div>
+              {result.report_text && (
+                <p className="text-xs text-slate-700 whitespace-pre-line bg-slate-50 border border-slate-200 rounded-lg p-2.5">
+                  {result.report_text}
+                </p>
+              )}
+              <p className="text-[11px] text-slate-400">
+                Model {result.model_version} • {formatDateTime(result.created_at)}
+              </p>
             </div>
           )}
-          {result.report_text && (
-            <p className="text-xs text-slate-700 whitespace-pre-line bg-slate-50 border border-slate-200 rounded-lg p-2.5">
-              {result.report_text}
-            </p>
+
+          {mutationError && (
+            <div role="alert" className="flex items-start gap-1.5 text-xs text-rose-600">
+              <AlertCircle className="w-3.5 h-3.5 shrink-0 mt-0.5" />
+              {extractApiError(mutationError, 'The AI action failed.')}
+            </div>
           )}
-          <p className="text-[11px] text-slate-400">
-            Model {result.model_version} • {formatDateTime(result.created_at)}
+
+          {canReview && result?.review_status === 'pending' && (
+            <div className="grid grid-cols-2 gap-2">
+              <button
+                type="button"
+                disabled={reviewMutation.isPending}
+                onClick={() =>
+                  reviewMutation.mutate({ resultId: result.result_id, decision: 'accepted' })
+                }
+                className="flex items-center justify-center gap-1.5 bg-emerald-600 hover:bg-emerald-700 disabled:opacity-60 text-white py-2 rounded-lg text-xs font-medium"
+              >
+                <CheckCircle2 className="w-3.5 h-3.5" />
+                Accept
+              </button>
+              <button
+                type="button"
+                disabled={reviewMutation.isPending}
+                onClick={() =>
+                  reviewMutation.mutate({ resultId: result.result_id, decision: 'rejected' })
+                }
+                className="flex items-center justify-center gap-1.5 bg-rose-600 hover:bg-rose-700 disabled:opacity-60 text-white py-2 rounded-lg text-xs font-medium"
+              >
+                <XCircle className="w-3.5 h-3.5" />
+                Reject
+              </button>
+            </div>
+          )}
+
+          {canReview && result && <ExplainPanel resultId={result.result_id} />}
+
+          {canReview && (!raw || raw.review_status === 'rejected') && !resultQuery.isLoading && (
+            <button
+              type="button"
+              disabled={analyzeMutation.isPending}
+              onClick={() => analyzeMutation.mutate()}
+              className="w-full flex items-center justify-center gap-1.5 bg-indigo-600 hover:bg-indigo-700 disabled:opacity-60 text-white py-2 rounded-lg text-xs font-medium"
+            >
+              {analyzeMutation.isPending ? (
+                <Loader2 className="w-3.5 h-3.5 animate-spin" />
+              ) : (
+                <Play className="w-3.5 h-3.5" />
+              )}
+              {analyzeMutation.isPending
+                ? 'Analyzing...'
+                : raw
+                  ? 'Re-run AI Analysis'
+                  : 'Run AI Analysis'}
+            </button>
+          )}
+
+          <p className="text-[10px] leading-snug text-slate-400">
+            AI output is decision support only. A clinician must review every result before it is
+            shared with the patient.
           </p>
         </div>
-      )}
-
-      {mutationError && (
-        <div role="alert" className="flex items-start gap-1.5 text-xs text-rose-600">
-          <AlertCircle className="w-3.5 h-3.5 shrink-0 mt-0.5" />
-          {extractApiError(mutationError, 'The AI action failed.')}
-        </div>
-      )}
-
-      {canReview && result?.review_status === 'pending' && (
-        <div className="grid grid-cols-2 gap-2">
-          <button
-            type="button"
-            disabled={reviewMutation.isPending}
-            onClick={() =>
-              reviewMutation.mutate({ resultId: result.result_id, decision: 'accepted' })
-            }
-            className="flex items-center justify-center gap-1.5 bg-emerald-600 hover:bg-emerald-700 disabled:opacity-60 text-white py-2 rounded-lg text-xs font-medium"
-          >
-            <CheckCircle2 className="w-3.5 h-3.5" />
-            Accept
-          </button>
-          <button
-            type="button"
-            disabled={reviewMutation.isPending}
-            onClick={() =>
-              reviewMutation.mutate({ resultId: result.result_id, decision: 'rejected' })
-            }
-            className="flex items-center justify-center gap-1.5 bg-rose-600 hover:bg-rose-700 disabled:opacity-60 text-white py-2 rounded-lg text-xs font-medium"
-          >
-            <XCircle className="w-3.5 h-3.5" />
-            Reject
-          </button>
-        </div>
-      )}
-
-      {canReview && (!raw || raw.review_status === 'rejected') && !resultQuery.isLoading && (
-        <button
-          type="button"
-          disabled={analyzeMutation.isPending}
-          onClick={() => analyzeMutation.mutate()}
-          className="w-full flex items-center justify-center gap-1.5 bg-indigo-600 hover:bg-indigo-700 disabled:opacity-60 text-white py-2 rounded-lg text-xs font-medium"
-        >
-          {analyzeMutation.isPending ? (
-            <Loader2 className="w-3.5 h-3.5 animate-spin" />
-          ) : (
-            <Play className="w-3.5 h-3.5" />
-          )}
-          {analyzeMutation.isPending
-            ? 'Analyzing...'
-            : raw
-              ? 'Re-run AI Analysis'
-              : 'Run AI Analysis'}
-        </button>
-      )}
-
-      <p className="text-[10px] leading-snug text-slate-400">
-        AI output is decision support only. A clinician must review every result before it is shared
-        with the patient.
-      </p>
+      </div>
     </div>
   );
 };

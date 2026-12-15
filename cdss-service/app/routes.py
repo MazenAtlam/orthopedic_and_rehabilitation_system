@@ -26,8 +26,7 @@ def health() -> ResponseReturnValue:
     )
 
 
-@bp.post("/analyze")
-def analyze() -> ResponseReturnValue:
+def _request() -> AnalyzeRequest:
     body = request.get_json(silent=True)
     if not isinstance(body, dict):
         raise ValidationFailed("Request body must be a JSON object")
@@ -40,5 +39,16 @@ def analyze() -> ResponseReturnValue:
             "orthanc_id a valid Orthanc study identifier"
             + (f" (fields: {', '.join(fields)})" if fields else "")
         ) from None
-    result = _analyzer().analyze(req)
+    return req
+
+
+@bp.post("/analyze")
+def analyze() -> ResponseReturnValue:
+    result = _analyzer().analyze(_request())
     return jsonify(result.model_dump(mode="json")), 200
+
+
+@bp.post("/explain")
+def explain_route() -> ResponseReturnValue:
+    """Bonus B2.4: occlusion heatmap; the PNG is stored as {scan}_{model}_xai.png."""
+    return jsonify(_analyzer().explain(_request())), 200

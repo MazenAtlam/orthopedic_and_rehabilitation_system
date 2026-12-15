@@ -39,10 +39,35 @@ def test_database_constraints_restrict_deletes_and_overlap_exclusion(
         "payment",
         "audit_log",
     }
+    # Tables added after the 17-table Phase 1 schema.
+    extension_tables = {
+        "account_token",
+        "hl7_message",
+        # Phase 6: clinical record, orders/RIS, observations, terminology.
+        "allergy",
+        "clinical_note",
+        "clinical_order",
+        "consent",
+        "diagnosis_icd10",
+        "encounter",
+        "encounter_diagnosis",
+        "encounter_event",
+        "icd10_map_rule",
+        "insurance_coverage",
+        "medical_record_version",
+        "exercise_limit",
+        "exercise_attempt",
+        "observation",
+        "order_status_event",
+        "problem",
+        "radiology_report",
+        "snomed_concept",
+        "terminology_release",
+    }
     assert expected_tables.issubset(table_names)
-    assert set(metadata.tables) == expected_tables
+    assert set(metadata.tables) == expected_tables | extension_tables
 
-    for table in expected_tables:
+    for table in expected_tables | extension_tables:
         for fk in inspector.get_foreign_keys(table):
             assert (
                 fk.get("options", {}).get("ondelete") == "RESTRICT"

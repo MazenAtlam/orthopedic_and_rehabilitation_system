@@ -40,6 +40,10 @@ class AnnotationType(str, Enum):
     angle = "angle"
     note = "note"
     bbox = "bbox"
+    area = "area"
+    rectangle = "rectangle"
+    ellipse = "ellipse"
+    freehand = "freehand"
 
 
 class ReviewStatus(str, Enum):
@@ -55,6 +59,11 @@ class Scan(Base):
 
     __tablename__ = "scan"
     __table_args__ = (
+        CheckConstraint(
+            "(archived_at IS NULL AND archived_by IS NULL) OR "
+            "(archived_at IS NOT NULL AND archived_by IS NOT NULL)",
+            name="scan_archive_has_actor",
+        ),
         ForeignKeyConstraint(
             ["record_id", "patient_id"],
             ["medical_record.record_id", "medical_record.patient_id"],
@@ -87,6 +96,16 @@ class Scan(Base):
     )
     uploaded_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, server_default=func.now()
+    )
+    # Soft removal by a doctor: the study leaves every list and viewer, while
+    # the Orthanc original, CDSS results and audit trail are kept.
+    archived_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+    archived_by: Mapped[int | None] = mapped_column(
+        Integer,
+        ForeignKey("staff.staff_id", ondelete="RESTRICT"),
+        nullable=True,
     )
 
     patient: Mapped["Patient"] = relationship(

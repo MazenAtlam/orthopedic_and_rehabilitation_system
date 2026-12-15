@@ -93,7 +93,11 @@ def create_fake_orthanc(user: str | None = None, password: str | None = None) ->
                 delattr(ds, kw)
         out = io.BytesIO()
         ds.save_as(out, enforce_file_format=True)
-        return Response(out.getvalue(), mimetype="application/dicom")
+        data = out.getvalue()
+        # Streamed in 64 KB chunks: one large write from the dev server is
+        # sometimes cut short by the Windows socket layer (flaky tests).
+        chunks = (data[i : i + 65536] for i in range(0, len(data), 65536))
+        return Response(chunks, mimetype="application/dicom")
 
     return app
 

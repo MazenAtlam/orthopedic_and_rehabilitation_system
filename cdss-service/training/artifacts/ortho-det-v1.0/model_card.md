@@ -94,3 +94,7 @@ DICOM parity on the 12 demo files (5 fractured, 5 normal, 2 MONOCHROME1): passed
 - Ultralytics YOLO: AGPL-3.0.
 - FracAtlas: CC BY 4.0, confirmed on the FigShare page. Cite the FracAtlas paper in any publication.
 - The MIT license of the FracAtlas GitHub repository covers its code and weights, not the images.
+
+## Citation
+
+> Abedeen, I., Rahman, M. A., Prottyasha, F. Z., Ahmed, T., Chowdhury, T. M., & Shatabda, S. (2023). FracAtlas: A Dataset for Fracture Classification, Localization and Segmentation of Musculoskeletal Radiographs. *Scientific Data*, 10, 521. https://doi.org/10.1038/s41597-023-02432-4

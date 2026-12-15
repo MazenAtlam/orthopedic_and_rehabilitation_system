@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import json
+
 from io import BytesIO
 from typing import Any
 
@@ -31,6 +33,16 @@ class FakePacs:
     def instance_file(self, instance_id: str) -> bytes:
         study, index = instance_id.rsplit("-", 1)
         return self.studies[study][int(index)]
+
+    def list_studies(self) -> list[dict[str, Any]]:
+        return [
+            {
+                "id": key,
+                "study_uid": inspect_dicom(files[0]).study_uid if files else None,
+                "instances": len(files),
+            }
+            for key, files in self.studies.items()
+        ]
 
 
 class FakeCdss:
@@ -258,4 +270,247 @@ def test_annotations_saved_by_staff_read_by_owner(client, tokens, people, servic
     listed = client.get(path, headers=tokens["patient"])
     assert listed.status_code == 200
     assert listed.json[-1]["note"] == "Patellar tendon"
+    # C7: measurement values come back as JSON numbers.
+    # (stdlib json: the test client's parser would turn floats into Decimal)
+    assert isinstance(json.loads(created.get_data())["data"]["value"], float)
+    assert isinstance(json.loads(listed.get_data())[-1]["data"]["value"], float)
     assert client.get(path, headers=tokens["other"]).status_code == 403
+
+
+def test_doctor_removes_study_everywhere(client, tokens, people, services):
+    """C6: a doctor removes a study; it leaves lists, the viewer gate and FHIR."""
+    patient = people[0]
+    study_uid = generate_uid()
+    scan_id = upload(
+        client, tokens["staff"], patient, build_series(2, 16, study_uid=study_uid)
+    ).json["scan_id"]
+    viewer = client.application.test_client()
+    assert (
+        viewer.get(
+            f"/api/v1/scans/{scan_id}/viewer-token", headers=tokens["patient"]
+        ).status_code
+        == 200
+    )
+    gateway = "/api/v1/viewer/authorize"
+    uri = {"X-Original-URI": f"/dicom-web/studies/{study_uid}/series"}
+    assert viewer.get(gateway, headers=uri).status_code == 204
+
+    path = f"/api/v1/scans/{scan_id}"
+    assert client.delete(path, headers=tokens["patient"]).status_code == 403
+    assert client.delete(path, headers=tokens["admin"]).status_code == 403
+    assert client.delete(path, headers=tokens["staff"]).status_code == 204
+    assert client.delete(path, headers=tokens["staff"]).status_code == 404
+
+    listed = client.get(
+        f"/api/v1/scans?patient_id={patient}", headers=tokens["staff"]
+    ).json
+    assert scan_id not in {item["scan_id"] for item in listed}
+    assert (
+        client.get(
+            f"/api/v1/scans/{scan_id}/viewer-token", headers=tokens["staff"]
+        ).status_code
+        == 404
+    )
+    assert client.get(f"{path}/annotations", headers=tokens["staff"]).status_code == 404
+    # The live viewer cookie stops working at once.
+    assert viewer.get(gateway, headers=uri).status_code == 403
+    fhir = client.get(
+        f"/api/v1/fhir/ImagingStudy?patient={patient}", headers=tokens["staff"]
+    ).json
+    ids = {entry["resource"]["id"] for entry in fhir.get("entry", [])}
+    assert str(scan_id) not in ids
+
+
+def test_image_lab_series_volume_and_qc(client, tokens, people, services):
+    """S1.29-S1.42 support: hierarchy/metadata, spacing, voxel grid and QC."""
+    import numpy as np
+
+    patient = people[0]
+    scan_id = upload(client, tokens["staff"], patient, build_series(6, 16)).json[
+        "scan_id"
+    ]
+    meta = client.get(f"/api/v1/scans/{scan_id}/series", headers=tokens["patient"])
+    assert meta.status_code == 200, meta.json
+    body = json.loads(meta.get_data())
+    assert body["dimensions"] == {"slices": 6, "rows": 16, "columns": 16}
+    assert body["spacing_mm"] == {"slice": 2.0, "row": 1.0, "column": 1.0}
+    assert body["modality"] == "CT" and body["is_volume"] is True
+    assert body["encoding"]["dtype"] == "int16"
+    assert body["series"][0]["instance_count"] == 6
+    assert body["study"]["series_count"] == 1
+    assert body["display"]["units"] == "HU"
+    assert "equipment" not in body  # patients get clinical metadata only
+    assert (
+        client.get(
+            f"/api/v1/scans/{scan_id}/series", headers=tokens["other"]
+        ).status_code
+        == 403
+    )
+
+    raw = client.get(f"/api/v1/scans/{scan_id}/volume.bin", headers=tokens["staff"])
+    assert raw.status_code == 200
+    grid = np.frombuffer(raw.data, dtype="<i2").reshape(6, 16, 16)
+    # Air outside the leg, bone (about 1200 HU) in the centre of the first slice.
+    assert grid[0, 0, 0] < -900 and grid[0, 8, 8] > 200
+
+    qc = client.get(f"/api/v1/scans/{scan_id}/qc", headers=tokens["staff"])
+    assert qc.status_code == 200 and qc.json["status"] == "pass"
+    assert (
+        client.get(f"/api/v1/scans/{scan_id}/qc", headers=tokens["patient"]).status_code
+        == 403
+    )
+
+
+def test_bone_segmentation_and_stl_export(client, tokens, people, services):
+    """B2.1 bone segmentation and B2.2 3D model (STL) export."""
+    import struct
+
+    import numpy as np
+
+    scan_id = upload(client, tokens["staff"], people[0], build_series(6, 16)).json[
+        "scan_id"
+    ]
+    seg = client.get(f"/api/v1/scans/{scan_id}/segmentation", headers=tokens["staff"])
+    assert seg.status_code == 200, seg.json
+    body = json.loads(seg.get_data())
+    assert body["threshold"] == 250.0 and body["bone_voxels"] > 0
+    assert 0 < body["bone_fraction"] < 0.5 and body["bone_volume_ml"] > 0
+    mask = client.get(
+        f"/api/v1/scans/{scan_id}/segmentation.bin", headers=tokens["staff"]
+    )
+    grid = np.frombuffer(mask.data, dtype="u1").reshape(6, 16, 16)
+    assert grid[1, 8, 8] == 1 and grid[1, 0, 0] == 0
+    stl = client.get(f"/api/v1/scans/{scan_id}/bone.stl", headers=tokens["staff"])
+    assert stl.status_code == 200 and stl.mimetype == "model/stl"
+    (triangles,) = struct.unpack("<I", stl.data[80:84])
+    assert triangles > 0 and len(stl.data) == 84 + 50 * triangles
+    assert (
+        client.get(
+            f"/api/v1/scans/{scan_id}/segmentation", headers=tokens["patient"]
+        ).status_code
+        == 403
+    )
+    assert (
+        client.get(
+            f"/api/v1/scans/{scan_id}/segmentation",
+            headers=tokens["staff"],
+            query_string={"threshold": "x"},
+        ).status_code
+        == 422
+    )
+
+
+def test_image_lab_qc_flags_missing_slices(client, tokens, people, services):
+    patient = people[0]
+    files = build_series(6, 16)
+    del files[3]  # a gap in the series
+    scan_id = upload(client, tokens["staff"], patient, files).json["scan_id"]
+    report = client.get(f"/api/v1/scans/{scan_id}/qc", headers=tokens["staff"]).json
+    codes = {issue["code"] for issue in report["issues"]}
+    assert report["status"] == "warn"
+    assert {"missing_slices", "uneven_slice_gaps"} <= codes
+
+
+def test_lab_area_measurement_is_saved_with_points(client, tokens, people, services):
+    patient = people[0]
+    scan_id = upload(client, tokens["staff"], patient, build_series(2, 16)).json[
+        "scan_id"
+    ]
+    path = f"/api/v1/scans/{scan_id}/annotations"
+    payload = {
+        "type": "area",
+        "data": {
+            "value": 12.5,
+            "unit": "mm²",
+            "points": [[1, 1], [5, 1], [5, 4]],
+            "plane": "axial",
+            "slice": 0,
+        },
+    }
+    created = client.post(path, headers=tokens["staff"], json=payload)
+    assert created.status_code == 201, created.json
+    bad = client.post(
+        path, headers=tokens["staff"], json={**payload, "data": {"points": [["x", 1]]}}
+    )
+    assert bad.status_code == 422
+    annotation_id = created.json["annotation_id"]
+
+    # SB2: the author can edit the note and delete the measurement; others cannot.
+    edited = client.patch(
+        f"/api/v1/annotations/{annotation_id}",
+        headers=tokens["staff"],
+        json={"note": "Cortical gap at the distal radius"},
+    )
+    assert edited.status_code == 200, edited.json
+    assert edited.json["note"] == "Cortical gap at the distal radius"
+    assert (
+        client.patch(
+            f"/api/v1/annotations/{annotation_id}",
+            headers=tokens["patient"],
+            json={"note": "x"},
+        ).status_code
+        == 403
+    )
+    assert (
+        client.delete(
+            f"/api/v1/annotations/{annotation_id}", headers=tokens["patient"]
+        ).status_code
+        == 403
+    )
+    assert (
+        client.delete(
+            f"/api/v1/annotations/{annotation_id}", headers=tokens["staff"]
+        ).status_code
+        == 204
+    )
+    listed = client.get(path, headers=tokens["staff"]).json
+    assert all(item["annotation_id"] != annotation_id for item in listed)
+    assert (
+        client.delete(
+            f"/api/v1/annotations/{annotation_id}", headers=tokens["staff"]
+        ).status_code
+        == 404
+    )
+
+
+def test_storage_consistency_finds_missing_and_orphan_studies(
+    client, tokens, people, services
+):
+    """B3.5: the database and the PACS are compared both ways."""
+    pacs, _ = services
+    patient = people[0]
+    kept = upload(client, tokens["staff"], patient, build_series(2, 16)).json
+    lost = upload(client, tokens["staff"], patient, build_series(2, 16)).json
+    report = client.get(
+        "/api/v1/admin/storage-consistency", headers=tokens["admin"]
+    ).json
+    assert not any(
+        m["scan_id"] in (kept["scan_id"], lost["scan_id"])
+        for m in report["missing_in_pacs"]
+    )
+    lost_key = next(
+        k
+        for k in pacs.studies
+        if inspect_dicom(pacs.studies[k][0]).study_uid == lost["study_uid"]
+    )
+    del pacs.studies[lost_key]
+    pacs.studies["orphan-study"] = build_series(1, 16)
+    report = client.get(
+        "/api/v1/admin/storage-consistency", headers=tokens["admin"]
+    ).json
+    assert report["consistent"] is False
+    assert [
+        m["scan_id"]
+        for m in report["missing_in_pacs"]
+        if m["scan_id"] == lost["scan_id"]
+    ] == [lost["scan_id"]]
+    assert any(
+        o["orthanc_id"] == "orphan-study" and o["instances"] == 1
+        for o in report["orphans_in_pacs"]
+    )
+    assert (
+        client.get(
+            "/api/v1/admin/storage-consistency", headers=tokens["staff"]
+        ).status_code
+        == 403
+    )

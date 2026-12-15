@@ -7,7 +7,7 @@ from sqlalchemy import select
 
 from app.models import Appointment, MedicalRecord, Patient, Staff, User
 from app.utils.common import utcnow
-from scripts.seed import ADMIN, OTHER, PATIENT, PHYSIO, STAFF, THIRD
+from scripts.seed import ADMIN, OTHER, PATIENT, PHYSIO, RADIOLOGIST, STAFF, THIRD
 
 appointment = Appointment.__table__
 medical_record = MedicalRecord.__table__
@@ -35,12 +35,13 @@ def test_seed_matches_the_readme_and_is_idempotent(app, client, tokens):
             ADMIN: "admin",
             STAFF: "staff",
             PHYSIO: "staff",
+            RADIOLOGIST: "staff",
             PATIENT: "patient",
             OTHER: "patient",
             THIRD: "patient",
         }
         hashes = [row["password_hash"].encode() for row in accounts.values()]
-        assert len(set(hashes)) == 6
+        assert len(set(hashes)) == 7
         assert all(
             value.startswith(b"$2b$") and bcrypt.checkpw(b"Test@12345", value)
             for value in hashes
@@ -52,6 +53,7 @@ def test_seed_matches_the_readme_and_is_idempotent(app, client, tokens):
         ) == {
             accounts[STAFF]["user_id"]: "doctor",
             accounts[PHYSIO]["user_id"]: "physiotherapist",
+            accounts[RADIOLOGIST]["user_id"]: "radiologist",
         }
         owned = (
             select(patient.c.patient_id)

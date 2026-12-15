@@ -11,5 +11,15 @@
   },
   "OHIF": {
     "DataSource": "dicom-web"
+  },
+  "DicomAet": "ORTHANC",
+  "DicomPort": 4242,
+  "DicomCheckCalledAet": false,
+  "DicomModalities": {
+    "MODSIM": [
+      "MODSIM",
+      "127.0.0.1",
+      11113
+    ]
   }
 }

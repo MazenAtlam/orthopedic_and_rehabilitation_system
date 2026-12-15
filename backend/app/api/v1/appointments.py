@@ -18,6 +18,7 @@ from app.auth import (
 )
 from app.errors import ApiError, FieldError
 from app.extensions import db
+from app.hl7 import events as hl7_events
 from app.models import (
     Appointment,
     AppointmentStatus,
@@ -288,6 +289,7 @@ def create_appointment() -> tuple[Response, int]:
     db.session.add(appointment)
     db.session.flush()
     write_audit("appointment_created", f"appointment:{appointment.appointment_id}")
+    hl7_events.appointment_event(db.session(), "S12", appointment)
     response = jsonify(_serialize(appointment))
     try:
         db.session.commit()
@@ -378,6 +380,13 @@ def update_appointment(appointment_id: int) -> Response:
     else:
         action = "appointment_updated"
     write_audit(action, f"appointment:{appointment_id}")
+    if (
+        status is AppointmentStatus.cancelled
+        and previous_status is not AppointmentStatus.cancelled
+    ):
+        hl7_events.appointment_event(db.session(), "S15", appointment)
+    elif rescheduled:
+        hl7_events.appointment_event(db.session(), "S13", appointment)
 
     response = jsonify(_serialize(appointment))
     try:
@@ -406,6 +415,7 @@ def cancel_appointment(appointment_id: int) -> Response:
 
     appointment.status = AppointmentStatus.cancelled
     write_audit("appointment_cancelled", f"appointment:{appointment_id}")
+    hl7_events.appointment_event(db.session(), "S15", appointment)
     response = jsonify(_serialize(appointment))
     db.session.commit()
     return response

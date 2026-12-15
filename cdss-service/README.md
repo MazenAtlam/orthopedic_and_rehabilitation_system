@@ -213,3 +213,13 @@ resp = requests.post(f"{CDSS_URL}/internal/analyze",
 - **Docker image build and the real Orthanc container.** Docker Hub was not reachable from my sandbox. The root compose file passes `docker compose config`, and the same code ran under gunicorn against the Orthanc stand-in (smoke test `ALL PASSED`). Run section 7 once on your machine.
 - **Pinned versions.** The Dockerfile installs CPU `torch==2.14.1` and `requirements.txt` pins `ultralytics==8.4.233`, the training versions. The image has not been built with these pins yet; if the CPU wheel is missing for Python 3.12, rebuild with `--build-arg TORCH_SPEC=...`.
 - **Real weights in the service.** The A8 parity check passed in the training notebook (12 demo files). It has not been rerun inside this service with `models/model.pt`; run `smoke_test.py` and the `demo/fracatlas/` files once after `git lfs pull`.
+
+## Citation
+
+The model was trained and evaluated on FracAtlas (CC BY 4.0). Please cite:
+
+> Abedeen, I., Rahman, M. A., Prottyasha, F. Z., Ahmed, T., Chowdhury, T. M., & Shatabda, S. (2023). FracAtlas: A Dataset for Fracture Classification, Localization and Segmentation of Musculoskeletal Radiographs. *Scientific Data*, 10, 521. https://doi.org/10.1038/s41597-023-02432-4
+
+## Explainability (bonus B2.4)
+
+`POST /internal/explain` (same body as `/internal/analyze`) runs an occlusion-sensitivity analysis: each cell of a 5x5 grid is covered with grey and the model is run again; the drop in total box confidence is the heatmap. The PNG is written as `{scan_id}_{model_version}_xai.png` next to the overlay. It shows what the model relied on, not anatomy, and is for clinician review only.

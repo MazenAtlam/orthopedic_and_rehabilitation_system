@@ -6,6 +6,15 @@ import { usersApi } from '../../api/endpoints';
 import { useAuthStore } from '../../store/authStore';
 import type { StaffType, User, UserRole } from '../../types';
 import { PasswordInput } from '../../components/ui/PasswordInput';
+import { FieldError } from '../../components/ui/FieldError';
+import {
+  EMAIL_PLACEHOLDER,
+  collectErrors,
+  validateEmail,
+  validateFullName,
+  validateText,
+  fieldClass,
+} from '../../utils/validation';
 
 export const UsersPage: React.FC = () => {
   const currentUser = useAuthStore((s) => s.user);
@@ -20,6 +29,7 @@ export const UsersPage: React.FC = () => {
   const [staffType, setStaffType] = useState<StaffType>('doctor');
   const [specialty, setSpecialty] = useState('');
   const [actionError, setActionError] = useState<string | null>(null);
+  const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
 
   const usersQuery = useQuery({
     queryKey: ['users', roleFilter, search],
@@ -41,6 +51,7 @@ export const UsersPage: React.FC = () => {
       setEmail('');
       setPassword('');
       setSpecialty('');
+      setFieldErrors({});
       queryClient.invalidateQueries({ queryKey: ['users'] });
     },
     onError: (err) => setActionError(extractApiError(err, 'Failed to create user account.')),
@@ -58,6 +69,14 @@ export const UsersPage: React.FC = () => {
 
   const handleCreateUser = (e: React.FormEvent) => {
     e.preventDefault();
+    const errors = collectErrors({
+      full_name: validateFullName(fullName, { required: role === 'staff' }),
+      email: validateEmail(email),
+      password: password.length < 8 ? 'Must be at least 8 characters.' : null,
+      specialty: role === 'staff' ? validateText(specialty, 'Specialty', { max: 100 }) : null,
+    });
+    setFieldErrors(errors);
+    if (Object.keys(errors).length > 0) return;
     createMutation.mutate({
       email: email.trim(),
       password,
@@ -137,8 +156,9 @@ export const UsersPage: React.FC = () => {
       )}
 
       <form
+        noValidate
         onSubmit={handleCreateUser}
-        className="bg-white p-5 rounded-xl border border-slate-200 grid sm:grid-cols-6 gap-3 items-end"
+        className="bg-white p-5 rounded-xl border border-slate-200 grid sm:grid-cols-6 gap-3 items-start"
       >
         <div>
           <label htmlFor="user-fullname" className="block text-xs font-medium text-slate-700 mb-1">
@@ -150,8 +170,13 @@ export const UsersPage: React.FC = () => {
             placeholder="Dr. Ahmed Sami"
             value={fullName}
             onChange={(e) => setFullName(e.target.value)}
-            className="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm"
+            className={fieldClass(
+              'w-full px-3 py-2 border border-slate-300 rounded-lg text-sm',
+              Boolean(fieldErrors.full_name),
+            )}
+            aria-invalid={Boolean(fieldErrors.full_name) || undefined}
           />
+          <FieldError id="user-fullname-error" message={fieldErrors.full_name} />
         </div>
         <div>
           <label htmlFor="user-email" className="block text-xs font-medium text-slate-700 mb-1">
@@ -161,11 +186,16 @@ export const UsersPage: React.FC = () => {
             id="user-email"
             type="email"
             required
-            placeholder="a.sami@demo.ortho.local"
+            placeholder={EMAIL_PLACEHOLDER}
             value={email}
             onChange={(e) => setEmail(e.target.value)}
-            className="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm"
+            className={fieldClass(
+              'w-full px-3 py-2 border border-slate-300 rounded-lg text-sm',
+              Boolean(fieldErrors.email),
+            )}
+            aria-invalid={Boolean(fieldErrors.email) || undefined}
           />
+          <FieldError id="user-email-error" message={fieldErrors.email} />
         </div>
         <div>
           <label htmlFor="user-password" className="block text-xs font-medium text-slate-700 mb-1">
@@ -178,8 +208,13 @@ export const UsersPage: React.FC = () => {
             placeholder="Min 8 characters"
             value={password}
             onChange={(e) => setPassword(e.target.value)}
-            className="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm"
+            className={fieldClass(
+              'w-full px-3 py-2 border border-slate-300 rounded-lg text-sm',
+              Boolean(fieldErrors.password),
+            )}
+            aria-invalid={Boolean(fieldErrors.password) || undefined}
           />
+          <FieldError id="user-password-error" message={fieldErrors.password} />
         </div>
         <div>
           <label htmlFor="user-role" className="block text-xs font-medium text-slate-700 mb-1">
@@ -221,7 +256,7 @@ export const UsersPage: React.FC = () => {
         <button
           type="submit"
           disabled={createMutation.isPending}
-          className="flex items-center justify-center gap-1.5 bg-blue-600 hover:bg-blue-700 disabled:opacity-60 text-white py-2 px-4 rounded-lg text-sm font-medium"
+          className="sm:mt-5 flex items-center justify-center gap-1.5 bg-blue-600 hover:bg-blue-700 disabled:opacity-60 text-white py-2 px-4 rounded-lg text-sm font-medium"
         >
           <UserPlus className="w-4 h-4" />
           Add Account
