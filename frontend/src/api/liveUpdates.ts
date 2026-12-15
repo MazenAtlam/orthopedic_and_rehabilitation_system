@@ -1,3 +1,4 @@
+import { refreshSession } from './client';
 import { useEffect, useState } from 'react';
 import { API_BASE_URL } from './env';
 import { queryClient } from './queryClient';
@@ -48,6 +49,13 @@ export function useLiveUpdates(): boolean {
             credentials: 'include',
             signal: abort.signal,
           });
+          if (res.status === 401) {
+            if (abort.signal.aborted || useAuthStore.getState().accessToken !== token) return;
+            setLive(false);
+            await refreshSession(token);
+            // The token dependency reconnects the stream with the new credentials.
+            return;
+          }
           if (!res.ok || !res.body) throw new Error(String(res.status));
           setLive(true);
           const reader = res.body.getReader();

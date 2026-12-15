@@ -3,6 +3,8 @@ coding."""
 
 from __future__ import annotations
 
+import csv
+import re
 from datetime import datetime, timedelta, timezone
 
 import pytest
@@ -117,11 +119,12 @@ def test_patient_record_summary_consent_and_export(client, tokens, people):
     data = client.get("/api/v1/research/export.csv", headers=tokens["admin"]).get_data(
         as_text=True
     )
-    assert (
-        "72514-3" in data
-        and "Nour" not in data
-        and str(patient_id) not in data.split("\n")[1].split(",")[0][:1]
-    )
+    rows = list(csv.DictReader(data.splitlines()))
+    assert any(row["code"] == "72514-3" for row in rows)
+    assert "Nour" not in data and "patient_id" not in rows[0]
+    for row in rows:
+        assert re.fullmatch(r"[0-9a-f]{16}", row["pseudonym"])
+        assert row["pseudonym"] != str(patient_id)
     client.post(
         f"/api/v1/patients/{patient_id}/consents",
         headers=own,
