@@ -77,7 +77,9 @@ jobs:
         working-directory: backend
     services:
       postgres:
-        image: postgres:16-alpine
+        # Official image through the AWS public mirror: a Docker Hub outage or
+        # rate limit no longer stops the job before it starts.
+        image: public.ecr.aws/docker/library/postgres:16-alpine
         env:
           POSTGRES_USER: hcis_user
           POSTGRES_PASSWORD: hcis_password
@@ -194,8 +196,18 @@ jobs:
         run: cp .env.example .env
       - name: Validate docker-compose.yml
         run: docker compose config --quiet
+      # Registry downloads can fail for a moment (Docker Hub outage or rate
+      # limit), so pulls and builds are retried before the services start.
+      - name: Pull images and build (with retries)
+        run: |
+          for attempt in 1 2 3 4; do
+            docker compose pull --ignore-buildable --quiet && docker compose build && exit 0
+            echo "Attempt $attempt failed; retrying in 30 s."
+            sleep 30
+          done
+          exit 1
       - name: Build and start all Phase 2 services
-        run: docker compose up -d --build --wait --wait-timeout 300
+        run: docker compose up -d --wait --wait-timeout 300
       - name: Health check through Nginx
         run: curl --fail --silent --show-error http://localhost/api/v1/health
       - name: Show logs if something failed

@@ -72,8 +72,9 @@ server {
     # OHIF also searches the patient's other studies; a viewer cookie grants
     # one study, so that search gets an empty answer instead of a 403.
     location = /dicom-web/studies {
+        # default_type is not allowed inside "if"; it types the empty answer.
+        default_type application/dicom+json;
         if ($arg_StudyInstanceUID = "") {
-            default_type application/dicom+json;
             return 200 '[]';
         }
         auth_request /_viewer_auth;
