@@ -219,7 +219,7 @@ jobs:
               docker pull -q "mirror.gcr.io/$image" && docker tag "mirror.gcr.io/$image" "$image"
             }
           }
-          images=$(docker compose config --images db nginx orthanc)
+          images=$(docker compose config --format json | jq -r '.services[] | select(.build == null) | .image')
           bases=$(awk '/^FROM / {print $2}' {backend,cdss-service,frontend,emr-client}/Dockerfile | sort -u)
           for attempt in 1 2 3 4; do
             ready=true
