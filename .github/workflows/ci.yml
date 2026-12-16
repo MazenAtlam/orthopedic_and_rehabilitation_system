@@ -196,14 +196,40 @@ jobs:
         run: cp .env.example .env
       - name: Validate docker-compose.yml
         run: docker compose config --quiet
-      # Registry downloads can fail for a moment (Docker Hub outage or rate
-      # limit), so pulls and builds are retried before the services start.
+      # Use public images without relying on the runner's Docker Hub login.
+      # Tag mirrored images locally so Compose and the Dockerfiles stay unchanged.
       - name: Pull images and build (with retries)
+        env:
+          DOCKER_CONFIG: ${{ runner.temp }}/docker-public
         run: |
+          mkdir -p "$DOCKER_CONFIG"
+          pull_image() {
+            local image="$1"
+            if docker image inspect "$image" >/dev/null 2>&1; then
+              return 0
+            fi
+            if [[ "$image" != */* ]]; then
+              local mirror="public.ecr.aws/docker/library/$image"
+              if docker pull -q "$mirror"; then
+                docker tag "$mirror" "$image"
+                return
+              fi
+            fi
+            docker pull -q "$image" || {
+              docker pull -q "mirror.gcr.io/$image" && docker tag "mirror.gcr.io/$image" "$image"
+            }
+          }
+          images=$(docker compose config --images db nginx orthanc)
+          bases=$(awk '/^FROM / {print $2}' {backend,cdss-service,frontend,emr-client}/Dockerfile | sort -u)
           for attempt in 1 2 3 4; do
-            docker compose pull --ignore-buildable --quiet && docker compose build && exit 0
-            echo "Attempt $attempt failed; retrying in 30 s."
-            sleep 30
+            ready=true
+            for image in $images $bases; do
+              pull_image "$image" || ready=false
+            done
+            if [[ "$ready" == true ]] && docker compose build; then
+              exit 0
+            fi
+            if [[ "$attempt" -lt 4 ]]; then sleep 30; fi
           done
           exit 1
       - name: Build and start all Phase 2 services
