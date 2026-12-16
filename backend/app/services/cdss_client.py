@@ -62,6 +62,8 @@ def analyze_study(
 
     Nothing about the patient or the result is logged.
     """
+    if remote := current_app.extensions.get("demo_predict"):
+        return dict(remote(scan_id, orthanc_id, path))
     base_url = str(current_app.config.get("CDSS_URL", "")).rstrip("/")
     if not base_url:
         raise _cdss_unavailable("CDSS service URL is not configured.")
@@ -169,8 +171,27 @@ def _orthanc_get(
     raise AssertionError("unreachable")  # pragma: no cover
 
 
+def _middle_instance(items: list[Any]) -> Any:
+    """Same rule as the CDSS service: the only instance or the middle slice."""
+
+    def key(item: Any) -> tuple[int, str]:
+        if isinstance(item, dict):
+            tags = item.get("MainDicomTags") or {}
+            try:
+                number = int(str(tags.get("InstanceNumber", "")).strip())
+            except ValueError:
+                number = 0
+            return number, str(item.get("ID", ""))
+        return 0, str(item)
+
+    ordered = sorted(items, key=key)
+    return ordered[len(ordered) // 2]
+
+
 def fetch_orthanc_preview(orthanc_id: str) -> bytes:
-    """Fetch a rendered PNG preview for the first instance of an Orthanc study."""
+    """Fetch a rendered PNG preview of the analysed instance of a study."""
+    if remote := current_app.extensions.get("demo_preview"):
+        return bytes(remote(orthanc_id))
     base_url = str(current_app.config.get("ORTHANC_URL", "")).rstrip("/")
     if not base_url:
         raise ApiError(
@@ -198,7 +219,7 @@ def fetch_orthanc_preview(orthanc_id: str) -> bytes:
 
     instance_id: str | None = None
     if isinstance(instances, list) and instances:
-        first = instances[0]
+        first = _middle_instance(instances)
         if isinstance(first, dict) and isinstance(first.get("ID"), str):
             instance_id = first["ID"]
         elif isinstance(first, str):

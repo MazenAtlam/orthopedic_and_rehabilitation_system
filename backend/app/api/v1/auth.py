@@ -182,11 +182,7 @@ def register() -> tuple[Response, int]:
         password_hash=bcrypt.generate(valid_password),
         role=UserRole.patient,
         # null() forces NULL past the column's "verified on creation" default.
-        email_verified_at=(
-            null()
-            if current_app.config["EMAIL_VERIFICATION_REQUIRED"]
-            else datetime.now(timezone.utc)
-        ),
+        email_verified_at=null(),
     )
     patient = Patient(
         user=user,
@@ -199,7 +195,7 @@ def register() -> tuple[Response, int]:
     db.session.flush()
     write_audit("register", "user", user_id=user.user_id)
     hl7_events.patient_registered(db.session(), patient)
-    verification_required = user.email_verified_at is None
+    verification_required = bool(current_app.config["EMAIL_VERIFICATION_REQUIRED"])
     if verification_required:
         send_verification_email(user)
 

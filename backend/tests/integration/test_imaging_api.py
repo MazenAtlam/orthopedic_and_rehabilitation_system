@@ -277,6 +277,62 @@ def test_annotations_saved_by_staff_read_by_owner(client, tokens, people, servic
     assert client.get(path, headers=tokens["other"]).status_code == 403
 
 
+def test_annotated_key_image_saved_to_patient_record(client, tokens, people, services):
+    """Bonus B2: the annotated viewer image is stored with the study and record."""
+    import base64
+
+    patient = people[0]
+    scan_id = upload(client, tokens["staff"], patient, build_series(2, 16)).json[
+        "scan_id"
+    ]
+    path = f"/api/v1/scans/{scan_id}/key-images"
+    png = (
+        b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR\x00\x00\x00\x01\x00\x00\x00\x01"
+        b"\x08\x06\x00\x00\x00\x1f\x15\xc4\x89\x00\x00\x00\rIDATx\x9cc\xf8"
+        b"\xcf\xc0\xf0\x1f\x00\x05\x00\x01\xff\xa1\xb3\x9b\x9d\x00\x00\x00\x00"
+        b"IEND\xaeB`\x82"
+    )
+    body = {
+        "image": "data:image/png;base64," + base64.b64encode(png).decode(),
+        "title": "Femur length",
+        "note": "Measured on axial slice",
+    }
+    assert client.post(path, headers=tokens["patient"], json=body).status_code == 403
+    assert client.post(path, headers=tokens["admin"], json=body).status_code == 403
+    bad = client.post(
+        path, headers=tokens["staff"], json={"image": "data:image/png;base64,AAAA"}
+    )
+    assert bad.status_code == 422
+    created = client.post(path, headers=tokens["staff"], json=body)
+    assert created.status_code == 201, created.json
+    image_url = created.json["image_url"]
+
+    listed = client.get(path, headers=tokens["patient"])
+    assert listed.status_code == 200 and listed.json[0]["title"] == "Femur length"
+    assert client.get(path, headers=tokens["other"]).status_code == 403
+    assert client.get(path, headers=tokens["admin"]).status_code == 403
+
+    image = client.get(image_url, headers=tokens["patient"])
+    assert image.status_code == 200 and image.mimetype == "image/png"
+    assert image.data == png
+    assert client.get(image_url, headers=tokens["other"]).status_code == 403
+
+    key_id = created.json["key_image_id"]
+    assert (
+        client.delete(
+            f"/api/v1/key-images/{key_id}", headers=tokens["patient"]
+        ).status_code
+        == 403
+    )
+    assert (
+        client.delete(
+            f"/api/v1/key-images/{key_id}", headers=tokens["staff"]
+        ).status_code
+        == 204
+    )
+    assert client.get(path, headers=tokens["staff"]).json == []
+
+
 def test_doctor_removes_study_everywhere(client, tokens, people, services):
     """C6: a doctor removes a study; it leaves lists, the viewer gate and FHIR."""
     patient = people[0]

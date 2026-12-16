@@ -14,6 +14,40 @@ import {
   inputClass,
 } from '../record/ui';
 
+/** A small, valid release a first-time admin can load to see the import work. */
+const EXAMPLE_RELEASE = {
+  name: 'Example shoulder release',
+  version: '2027-01-example',
+  fictional: true,
+  notes: 'Example only: shows the file format. Importing it twice changes nothing.',
+  codes: [
+    { code: 'S43.0', description: 'Dislocation of shoulder joint' },
+    { code: 'M75.1', description: 'Rotator cuff syndrome' },
+  ],
+  concepts: [
+    { concept_id: 'EX-SHOULDER-DISLOC', term: 'Dislocation of shoulder', semantic_tag: 'disorder' },
+    { concept_id: 'EX-RCUFF-TEAR', term: 'Rotator cuff tear', semantic_tag: 'disorder' },
+  ],
+  rules: [
+    {
+      concept: 'EX-SHOULDER-DISLOC',
+      group: 1,
+      priority: 1,
+      rule: 'TRUE',
+      advice: 'ALWAYS S43.0',
+      target: 'S43.0',
+    },
+    {
+      concept: 'EX-RCUFF-TEAR',
+      group: 1,
+      priority: 1,
+      rule: 'TRUE',
+      advice: 'ALWAYS M75.1',
+      target: 'M75.1',
+    },
+  ],
+};
+
 /** Coding review list (SB1.9), terminology releases (SB1.12), duplicates (2.31), export (3.4). */
 export const CodingPage: React.FC = () => {
   const qc = useQueryClient();
@@ -130,12 +164,25 @@ export const CodingPage: React.FC = () => {
                 value={releaseJson}
                 onChange={(e) => setReleaseJson(e.target.value)}
               />
-              <button
-                className={buttonClass}
-                disabled={!releaseJson.trim() || importRelease.isPending}
-              >
-                Validate & import as draft
-              </button>
+              <p className="text-[11px] text-slate-500">
+                A release is a JSON file that says which ICD-10 code each diagnosis gets. Paste one,
+                or load the example to see the format.
+              </p>
+              <div className="flex flex-wrap gap-2">
+                <button
+                  type="button"
+                  className={ghostButtonClass}
+                  onClick={() => setReleaseJson(JSON.stringify(EXAMPLE_RELEASE, null, 2))}
+                >
+                  Load example
+                </button>
+                <button
+                  className={buttonClass}
+                  disabled={!releaseJson.trim() || importRelease.isPending}
+                >
+                  Validate & import as draft
+                </button>
+              </div>
             </form>
           )}
           <ErrorNote error={importRelease.error || activate.error} />

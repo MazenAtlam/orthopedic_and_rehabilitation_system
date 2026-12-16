@@ -9,7 +9,7 @@ from flask import Blueprint, Response, jsonify, request
 from sqlalchemy import func, or_, select
 from sqlalchemy.exc import IntegrityError
 
-from app.api.v1.responses import list_response
+from app.api.v1.responses import list_response, wants_pagination
 from app.auth import (
     load_actor,
     require_admin_or_staff,
@@ -201,11 +201,11 @@ def list_patients() -> Response:
         db.session.scalar(select(func.count()).select_from(Patient).where(*filters))
         or 0
     )
-    patients = db.session.scalars(
-        statement.order_by(Patient.patient_id)
-        .offset((page - 1) * page_size)
-        .limit(page_size)
-    ).all()
+    statement = statement.order_by(Patient.patient_id)
+    if wants_pagination():
+        statement = statement.offset((page - 1) * page_size).limit(page_size)
+    # Without a page request the pickers get every patient, not only the first page.
+    patients = db.session.scalars(statement).all()
     return list_response(
         [_serialize(patient) for patient in patients],
         total=total,

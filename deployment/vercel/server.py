@@ -23,11 +23,19 @@ if database:
         database_url=database,
         SECRET_KEY=os.environ["SECRET_KEY"],
         JWT_SECRET_KEY=os.environ["JWT_SECRET_KEY"],
-        FRONTEND_URL=os.environ.get("FRONTEND_URL") or "https://" + os.environ.get("VERCEL_URL", "hcis-orthorehab.vercel.app"),
+        FRONTEND_URL=os.environ.get("FRONTEND_URL") or "https://" + os.environ.get("VERCEL_PROJECT_PRODUCTION_URL", "hcis-orthorehab.vercel.app"),
         MAIL_OUTBOX_DIR="",
         CORS_ORIGINS=origins or ["https://hcis-orthorehab.vercel.app"],
         SQLALCHEMY_ENGINE_OPTIONS={"poolclass": NullPool},
     )
+    if (ROOT / "bridge.py").is_file() and (ROOT / "demo_public.json").is_file():
+        from bridge import install
+
+        # The educational demo uses password-only access. Keep the explicit
+        # environment setting authoritative for deployments with live mail.
+        if "EMAIL_VERIFICATION_REQUIRED" not in os.environ:
+            app.config["EMAIL_VERIFICATION_REQUIRED"] = False
+        install(app)
 else:
     app = Flask(__name__, static_folder=None)
 

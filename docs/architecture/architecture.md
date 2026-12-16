@@ -17,7 +17,7 @@ flowchart LR
   subgraph Server
     NGX[Nginx<br/>single entry, rate limits,<br/>viewer gate]
     API[Flask API<br/>auth, RBAC, EMR, RIS,<br/>billing, coding, HL7, FHIR]
-    DB[(PostgreSQL<br/>38 tables, audit log)]
+    DB[(PostgreSQL<br/>41 tables, audit log)]
     CDSS[CDSS service<br/>YOLOv8s + heatmaps]
     ORT[(Orthanc PACS<br/>DICOMweb + OHIF)]
     GW[HL7 gateway<br/>RIS/LIS, MLLP 2575]

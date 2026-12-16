@@ -5,9 +5,10 @@ The CDSS routes (analyze, cdss-result, review, overlay) live in cdss.py (F23).
 
 from __future__ import annotations
 
-from typing import Any
-
+import base64
+import binascii
 from datetime import datetime, timezone
+from typing import Any
 
 from flask import Blueprint, Response, current_app, jsonify, request
 from sqlalchemy import select
@@ -21,7 +22,7 @@ from app.auth.viewer import (
 )
 from app.errors import ApiError
 from app.extensions import db, limiter
-from app.models import Annotation, Patient, Scan, StaffType, UserRole
+from app.models import Annotation, KeyImage, Patient, Scan, StaffType, UserRole
 from app.services.imaging import record_annotation, register_study, staff_identity
 from app.services.orders import link_scan_by_accession
 from app.services.pacs import inspect_dicom, pacs_client
@@ -160,6 +161,7 @@ def upload_scan() -> tuple[Response, int]:
         current_actor().user_id,
     )
     db.session.commit()
+    _volumes.drop(int(row["scan_id"]))
     body = _serialize_scan(row)
     body["order_id"] = linked.order_id if linked is not None else None
     body["instances_uploaded"] = len(payloads)
@@ -371,6 +373,125 @@ def delete_annotation(annotation_id: int) -> tuple[str, int]:
     item = _own_annotation(annotation_id)
     db.session.delete(item)
     audit(db.session, "imaging.annotation.delete", f"annotation/{annotation_id}")
+    db.session.commit()
+    return "", 204
+
+
+MAX_KEY_IMAGE_BYTES = 8 * 1024 * 1024
+PNG_SIGNATURE = b"\x89PNG\r\n\x1a\n"
+
+
+def _key_image_row(item: KeyImage) -> dict[str, Any]:
+    return json_numbers(
+        clean_row(
+            {
+                "key_image_id": item.key_image_id,
+                "scan_id": item.scan_id,
+                "record_id": item.record_id,
+                "created_by": item.created_by,
+                "title": item.title,
+                "note": item.note,
+                "created_at": item.created_at,
+                "size_bytes": len(item.image_png),
+                "image_url": f"/api/v1/key-images/{item.key_image_id}/image",
+            }
+        )
+    )
+
+
+def _decode_png(raw: Any) -> bytes:
+    if not isinstance(raw, str) or not raw:
+        raise ApiError(422, "value", "image must be a PNG data URL.")
+    if raw.startswith("data:"):
+        header, _, raw = raw.partition(",")
+        if header != "data:image/png;base64":
+            raise ApiError(422, "value", "image must be a PNG data URL.")
+    if len(raw) > MAX_KEY_IMAGE_BYTES * 4 // 3 + 4:
+        raise ApiError(422, "value", "The image is larger than 8 MB.")
+    try:
+        data = base64.b64decode(raw, validate=True)
+    except (binascii.Error, ValueError):
+        raise ApiError(422, "value", "image is not valid base64.") from None
+    if not data.startswith(PNG_SIGNATURE):
+        raise ApiError(422, "value", "image must be a PNG file.")
+    return data
+
+
+@imaging_bp.get("/scans/<int:scan_id>/key-images")
+def list_key_images(scan_id: int) -> Response:
+    """Annotated images saved on a study (staff, or the owning patient)."""
+    scan = _scan_or_404(scan_id)
+    _require_clinical_reader(scan.patient_id)
+    items = db.session.scalars(
+        select(KeyImage)
+        .where(KeyImage.scan_id == scan.scan_id)
+        .order_by(KeyImage.created_at.desc(), KeyImage.key_image_id.desc())
+    ).all()
+    return jsonify([_key_image_row(item) for item in items])
+
+
+@imaging_bp.post("/scans/<int:scan_id>/key-images")
+def create_key_image(scan_id: int) -> tuple[Response, int]:
+    """Save the annotated viewer image into the patient record (staff only)."""
+    _require_staff()
+    scan = _scan_or_404(scan_id)
+    payload = request.get_json(silent=True)
+    if not isinstance(payload, dict):
+        raise ApiError(400, "bad_request", "A JSON object is required.")
+    png = _decode_png(payload.get("image"))
+    title = payload.get("title")
+    title = title.strip() if isinstance(title, str) else ""
+    if not title:
+        title = f"Annotated {scan.modality or 'image'} study #{scan.scan_id}"
+    if len(title) > 150:
+        raise ApiError(422, "value", "title must be at most 150 characters.")
+    note = payload.get("note")
+    if note is not None and (not isinstance(note, str) or len(note) > 2000):
+        raise ApiError(422, "value", "note must be text up to 2000 characters.")
+    item = KeyImage(
+        scan_id=scan.scan_id,
+        record_id=scan.record_id,
+        created_by=staff_identity(db.session.connection(), current_actor().user_id),
+        title=title,
+        note=(note.strip() or None) if isinstance(note, str) else None,
+        image_png=png,
+    )
+    db.session.add(item)
+    db.session.flush()
+    audit(db.session, "imaging.key_image.create", f"key_image/{item.key_image_id}")
+    db.session.commit()
+    return jsonify(_key_image_row(item)), 201
+
+
+@imaging_bp.get("/key-images/<int:key_image_id>/image")
+def key_image_png(key_image_id: int) -> Response:
+    item = db.session.get(KeyImage, key_image_id)
+    if item is None:
+        raise ApiError(404, "not_found", "Image not found.")
+    scan = _scan_or_404(item.scan_id)
+    _require_clinical_reader(scan.patient_id)
+    audit(db.session, "imaging.key_image.view", f"key_image/{key_image_id}")
+    db.session.commit()
+    return Response(
+        item.image_png,
+        mimetype="image/png",
+        headers={"Cache-Control": "private, no-store"},
+    )
+
+
+@imaging_bp.delete("/key-images/<int:key_image_id>")
+def delete_key_image(key_image_id: int) -> tuple[str, int]:
+    """Remove a saved image you created (staff)."""
+    _require_staff()
+    item = db.session.get(KeyImage, key_image_id)
+    if item is None:
+        raise ApiError(404, "not_found", "Image not found.")
+    if item.created_by != staff_identity(
+        db.session.connection(), current_actor().user_id
+    ):
+        raise ApiError(403, "forbidden", "You can remove only images you saved.")
+    db.session.delete(item)
+    audit(db.session, "imaging.key_image.delete", f"key_image/{key_image_id}")
     db.session.commit()
     return "", 204
 

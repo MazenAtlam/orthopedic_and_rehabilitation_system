@@ -6,7 +6,7 @@ import { imagingApi } from '../../api/endpoints';
 
 /**
  * Explainable AI (bonus B2.4): occlusion-sensitivity heatmap. Red marks the
- * regions whose hiding most reduced the model's evidence. Staff only.
+ * regions whose hiding most reduced the algorithm's score. Staff only.
  */
 export const ExplainPanel: React.FC<{ resultId: number }> = ({ resultId }) => {
   const [url, setUrl] = useState<string | null>(null);
@@ -52,7 +52,8 @@ export const ExplainPanel: React.FC<{ resultId: number }> = ({ resultId }) => {
             {summary.explained
               ? `Red regions: hiding them lowered the model's evidence most (${summary.grid}×${summary.grid} grid).`
               : 'No finding, so there is nothing to explain.'}{' '}
-            Shows what this model relied on, not anatomy; artefacts can also light up.
+            The heatmap shows what changed the algorithm’s score. Labels and artefacts can influence
+            the result.
           </figcaption>
         </figure>
       )}

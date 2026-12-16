@@ -206,6 +206,19 @@ export interface ScanAnnotation {
   created_at: string;
 }
 
+/** Bonus B2: an annotated viewer image saved into the patient record. */
+export interface KeyImage {
+  key_image_id: number;
+  scan_id: number;
+  record_id: number | null;
+  created_by: number;
+  title: string;
+  note: string | null;
+  created_at: string;
+  size_bytes: number;
+  image_url: string;
+}
+
 export interface ServiceItem {
   service_id: number;
   name: string;

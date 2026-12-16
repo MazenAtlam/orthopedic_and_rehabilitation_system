@@ -383,6 +383,39 @@ def test_imaging_order_full_ris_workflow(
     assert dashboard["mean_turnaround_hours"] is not None
 
 
+def test_report_signed_on_first_save_is_final(client, tokens, people):
+    """Writing and signing in one step gives a final report (HL7 F), not amended."""
+    doctor, radiologist = tokens["staff"], tokens["radiologist"]
+    order = client.post(
+        f"/api/v1/patients/{people[0]}/orders",
+        headers=doctor,
+        json={"code": "36554-4", "indication": "Knee pain"},
+    ).json
+    path = f"/api/v1/orders/{order['order_id']}/status"
+    when = (datetime.now(timezone.utc) + timedelta(hours=1)).isoformat()
+    assert (
+        client.post(
+            path, headers=doctor, json={"status": "scheduled", "scheduled_at": when}
+        ).status_code
+        == 200
+    )
+    for status in ("arrived", "in_progress", "completed"):
+        assert (
+            client.post(path, headers=radiologist, json={"status": status}).status_code
+            == 200
+        )
+    signed = client.put(
+        f"/api/v1/orders/{order['order_id']}/report",
+        headers=radiologist,
+        json={
+            "findings": "Joint space narrowing.",
+            "impression": "Knee OA.",
+            "sign": True,
+        },
+    ).json
+    assert signed["status"] == "reported" and signed["report"]["status"] == "final"
+
+
 def test_lab_order_result_normalisation_and_cancel(client, tokens, people):
     patient_id = people[1]
     doctor = tokens["staff"]

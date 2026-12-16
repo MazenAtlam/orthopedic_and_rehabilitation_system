@@ -29,10 +29,12 @@ Sign in with a staff account (demo: `doctor1@hcis.test`, `physio1@hcis.test`,
 3. **Image Lab**: zoom, pan, rotate, window/level (Bone, Soft tissue presets), axial/sagittal/
    coronal MPR, 3D volume, sharpen/smooth/denoise (original vs processed), measure distance,
    angle, area; annotations are saved with study/series/slice references.
+   **Save annotated image to record** stores the view with its drawings in the patient record
+   (*Annotated images in record*); the patient can see it too.
 4. **Compare**: two independent panes (previous vs current, or CT vs MR).
 5. **Bone segmentation** → bone volume and *Download STL* for 3D printing/CAD.
-6. **AI**: *Analyze* → boxes and a finding (no percentages) → **Accept** or **Reject**. Patients
-   see only accepted results. *Explain this result* shows an occlusion heatmap.
+6. **AI**: *Run Analysis* → boxes, a finding and the **fracture probability (%)** → **Accept** or
+   **Reject**. Patients see only accepted results. *Explain this result* shows an occlusion heatmap.
 7. Doctors can **remove** a study (archived, original kept).
 8. OHIF buttons open the PACS viewer in Basic, MPR or 3D layout, or two studies side by side.
 

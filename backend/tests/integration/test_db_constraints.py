@@ -65,6 +65,7 @@ def test_database_constraints_restrict_deletes_and_overlap_exclusion(
         "terminology_release",
     }
     assert expected_tables.issubset(table_names)
+    extension_tables.update({"stock_item", "stock_movement", "key_image"})
     assert set(metadata.tables) == expected_tables | extension_tables
 
     for table in expected_tables | extension_tables:

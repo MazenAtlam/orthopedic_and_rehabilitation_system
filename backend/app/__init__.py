@@ -123,6 +123,8 @@ def create_app(
 
         app.register_blueprint(local_viewer_gateway)
 
+    from scripts.demo_data import install_command as install_demo_data
+    from scripts.demo_imaging import install_command as install_demo_imaging
     from scripts.demo_token import install_command as install_demo_token
     from scripts.simulate_hospital import install_command as install_simulation
     from scripts.load_icd10 import install_command as install_icd10
@@ -132,6 +134,8 @@ def create_app(
     install_demo_token(app)
     install_simulation(app)
     install_icd10(app)
+    install_demo_data(app)
+    install_demo_imaging(app)
 
     @app.get("/healthz")
     def healthz() -> dict[str, str]:

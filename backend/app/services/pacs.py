@@ -11,10 +11,10 @@ an anonymized copy itself (see ``app/services/cdss_client.py``, plan B5).
 from __future__ import annotations
 
 import base64
+import http.client
 import json
 import re
-import urllib.error
-import urllib.request
+import urllib.parse
 from dataclasses import dataclass
 from datetime import date
 from io import BytesIO
@@ -127,46 +127,69 @@ class _HttpClient:
         content_type: str | None = None,
         accept: str = "application/json",
     ) -> bytes:
-        request = urllib.request.Request(
-            f"{self.base_url}{path}", data=data, method=method
+        """Send one request on a keep-alive connection, retrying a reset once.
+
+        urllib always sends "Connection: close", and Orthanc for Windows then
+        sometimes resets the socket before a large reply is complete.
+        """
+        base = urllib.parse.urlsplit(self.base_url)
+        conn_cls = (
+            http.client.HTTPSConnection
+            if base.scheme == "https"
+            else http.client.HTTPConnection
         )
-        request.add_header("Accept", accept)
+        headers = {"Accept": accept}
         if content_type:
-            request.add_header("Content-Type", content_type)
+            headers["Content-Type"] = content_type
         if self.auth_header:
-            request.add_header("Authorization", self.auth_header)
-        try:
-            with urllib.request.urlopen(  # noqa: S310 - fixed internal URL
-                request, timeout=self.timeout
-            ) as response:
-                return bytes(response.read())
-        except urllib.error.HTTPError as exc:
+            headers["Authorization"] = self.auth_header
+        for attempt in range(2):
+            conn = conn_cls(
+                base.hostname or "127.0.0.1", base.port, timeout=self.timeout
+            )
+            try:
+                conn.request(
+                    method,
+                    f"{base.path.rstrip('/')}{path}",
+                    body=data,
+                    headers=headers,
+                )
+                reply = conn.getresponse()
+                body = reply.read()
+            except (OSError, http.client.HTTPException) as exc:
+                if attempt == 0 and method == "GET":
+                    continue
+                raise ApiError(
+                    503,
+                    f"{self.service}_unavailable",
+                    f"The {self.service} cannot be reached. Start the imaging "
+                    "profile.",
+                ) from exc
+            finally:
+                conn.close()
+            if reply.status < 400:
+                return bytes(body)
             detail = ""
             try:
-                detail = json.loads(exc.read() or b"{}").get("error", "")
+                detail = json.loads(body or b"{}").get("error", "")
             except (ValueError, AttributeError):
                 detail = ""
-            if exc.code in (400, 415, 422):
+            if reply.status in (400, 415, 422):
                 raise ApiError(
                     422,
                     "invalid_dicom",
                     detail or f"The {self.service} rejected the DICOM data.",
-                ) from exc
-            if exc.code == 503:
+                )
+            if reply.status == 503:
                 raise ApiError(
                     503,
                     f"{self.service}_unavailable",
                     detail or f"The {self.service} is not ready.",
-                ) from exc
+                )
             raise ApiError(
                 502, f"{self.service}_error", f"The {self.service} returned an error."
-            ) from exc
-        except (urllib.error.URLError, TimeoutError, OSError) as exc:
-            raise ApiError(
-                503,
-                f"{self.service}_unavailable",
-                f"The {self.service} cannot be reached. Start the imaging profile.",
-            ) from exc
+            )
+        raise AssertionError("unreachable")  # pragma: no cover
 
     def json(self, method: str, path: str, **kwargs: Any) -> Any:
         raw = self.request(method, path, **kwargs)

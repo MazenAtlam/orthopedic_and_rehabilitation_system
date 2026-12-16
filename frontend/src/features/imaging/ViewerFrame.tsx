@@ -11,7 +11,7 @@ import { formatDate } from '../../utils/formatters';
  * rendering and a four-up layout. They need a volumetric series; for a single
  * radiograph OHIF falls back to the basic layout.
  */
-export const OHIF_MODES = {
+const OHIF_MODES = {
   basic: { label: 'Basic', protocol: null },
   mpr: { label: 'MPR', protocol: 'mpr' },
   volume3d: { label: '3D', protocol: 'primary3D' },

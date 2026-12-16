@@ -46,6 +46,7 @@ def main() -> None:
                 time.sleep(3600)
         except KeyboardInterrupt:
             listener.stop()
+            print("RIS/LIS gateway stopped.")
     elif args.command in ("worklist", "messages"):
         rows = store.rows("worklist" if args.command == "worklist" else "message")
         for row in rows:

@@ -23,6 +23,7 @@ from app.models import (
     PaymentStatus,
     Service,
 )
+from app.api.v1.responses import list_response
 from app.services.terminology import invoice_on_hold
 from app.utils.common import (
     MAX_ID,
@@ -154,6 +155,33 @@ def visible(statement: Any) -> Any:
     return statement
 
 
+def coverage_and_hold(session: Any, invoice: Invoice | None) -> dict[str, Any]:
+    """Insurance split and billing-hold flag, for the list and the detail view."""
+    coverage = (
+        session.get(InsuranceCoverage, invoice.coverage_id)
+        if invoice is not None and invoice.coverage_id
+        else None
+    )
+    split = None
+    if coverage is not None and invoice is not None:
+        insurer_share = (
+            invoice.total_amount * coverage.coverage_percent / 100
+        ).quantize(Decimal("0.01"))
+        split = {
+            "coverage_id": coverage.coverage_id,
+            "payer_name": coverage.payer_name,
+            "member_id": coverage.member_id,
+            "coverage_percent": str(coverage.coverage_percent),
+            "insurer_share": str(insurer_share),
+            "patient_share": str(invoice.total_amount - insurer_share),
+        }
+    return {
+        "coverage": split,
+        "diagnosis_id": invoice.diagnosis_id if invoice else None,
+        "billing_hold": bool(invoice and invoice_on_hold(session, invoice)),
+    }
+
+
 def invoice_details(session: Any, invoice_id: int) -> dict[str, Any]:
     row = (
         session.execute(
@@ -191,34 +219,9 @@ def invoice_details(session: Any, invoice_id: int) -> dict[str, Any]:
         .order_by(Payment.payment_id)
     ).mappings()
     invoice = session.get(Invoice, invoice_id)
-    coverage = (
-        session.get(InsuranceCoverage, invoice.coverage_id)
-        if invoice is not None and invoice.coverage_id
-        else None
-    )
-    insurer_share = (
-        (invoice.total_amount * coverage.coverage_percent / 100).quantize(
-            Decimal("0.01")
-        )
-        if coverage is not None and invoice is not None
-        else Decimal("0.00")
-    )
     return {
         **clean_row(row),
-        "coverage": (
-            {
-                "coverage_id": coverage.coverage_id,
-                "payer_name": coverage.payer_name,
-                "member_id": coverage.member_id,
-                "coverage_percent": str(coverage.coverage_percent),
-                "insurer_share": str(insurer_share),
-                "patient_share": str(invoice.total_amount - insurer_share),
-            }
-            if coverage is not None and invoice is not None
-            else None
-        ),
-        "diagnosis_id": invoice.diagnosis_id if invoice else None,
-        "billing_hold": bool(invoice and invoice_on_hold(session, invoice)),
+        **coverage_and_hold(session, invoice),
         "items": [clean_row(item) for item in items],
         "payments": [clean_row(item) for item in payments],
     }
@@ -236,7 +239,21 @@ def invoice_list() -> Response:
         if status not in ("unpaid", "partial", "paid", "cancelled"):
             raise ApiError(422, "value", "Unknown invoice status.")
         statement = statement.where(Invoice.status == InvoiceStatus(status))
-    return list_rows(sqla_db.session, statement, Invoice.invoice_id.desc())
+    session = sqla_db.session
+    page = as_int(request.args.get("page", "1"), "page", maximum=1_000_000)
+    size = as_int(request.args.get("page_size", "25"), "page_size", maximum=100)
+    total = session.scalar(select(func.count()).select_from(statement.subquery())) or 0
+    rows = session.execute(
+        statement.order_by(Invoice.invoice_id.desc())
+        .offset((page - 1) * size)
+        .limit(size)
+    ).mappings()
+    items = [  # same hold and insurance facts as the detail view
+        clean_row(item)
+        | coverage_and_hold(session, session.get(Invoice, item["invoice_id"]))
+        for item in rows
+    ]
+    return list_response(items, total=int(total), page=page, page_size=size)
 
 
 @billing.get("/invoices/<int:invoice_id>")

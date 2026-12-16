@@ -56,6 +56,7 @@ def write_build_manifest(template, stage):
 
 def main():
     parser = argparse.ArgumentParser()
+    parser.add_argument("--demo-interface", type=Path, help="Public identity file, never the private key")
     parser.add_argument("--stage-parent", type=Path, required=True)
     args = parser.parse_args()
     template = Path(__file__).resolve().parent
@@ -67,6 +68,18 @@ def main():
     copy_backend(root, stage)
     for name in ("server.py", "cloud_database.py", "build.py", "vercel.json"):
         shutil.copyfile(template / name, stage / name)
+    if args.demo_interface:
+        config_path = stage / "vercel.json"
+        config_path.write_text(config_path.read_text().replace("app/data/*.json}", "app/data/*.json,demo_public.json}"))
+        identity = json.loads(args.demo_interface.read_text())
+        public = bytes.fromhex(identity["public"])
+        if len(public) != 32:
+            raise ValueError("Invalid public key")
+        (stage / "demo_public.json").write_text(json.dumps({"public": public.hex(), "expires": int(identity["expires"])}))
+        for name in ("bridge.py", "envelope.py", "jobs.py"):
+            shutil.copyfile(root / "deployment/demo" / name, stage / name)
+        with (stage / "requirements.txt").open("a", encoding="utf8") as deps:
+            deps.write("\ncryptography>=44,<52\n")
     write_build_manifest(template, stage)
     (stage / ".python-version").write_text("3.12\n", encoding="utf8")
     (stage / "pages").mkdir()

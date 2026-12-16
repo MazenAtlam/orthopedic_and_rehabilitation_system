@@ -1,3 +1,4 @@
+import { Inventory } from './Inventory';
 import React, { useState } from 'react';
 import { useMutation, useQuery } from '@tanstack/react-query';
 import { Gauge } from 'lucide-react';
@@ -141,13 +142,14 @@ const ModelCard: React.FC = () => {
   });
   const t = report.data?.test;
   return (
-    <Card title={`AI model evaluation ${report.data ? `(${report.data.model_version})` : ''}`}>
+    <Card title={`Historical ML evaluation ${report.data ? `(${report.data.model_version})` : ''}`}>
       <ErrorNote error={report.error} />
       {t && (
         <div className="space-y-3 text-sm">
           <p className="text-xs text-slate-500">
-            Held-out test split, {t.n_images} radiographs ({t.n_fractured} fractured, {t.n_normal}{' '}
-            normal). Dataset: {report.data?.dataset}.
+            Archived evaluation of the retired detector. The current CDSS is the PyTorch fuzzy
+            model. Held-out test split, {t.n_images} radiographs ({t.n_fractured} fractured,{' '}
+            {t.n_normal} normal). Dataset: {report.data?.dataset}.
           </p>
           <div className="grid gap-2 sm:grid-cols-4">
             {[
@@ -238,10 +240,11 @@ export const OperationsPage: React.FC = () => {
         <div>
           <h1 className="text-xl font-bold text-slate-900">Operations</h1>
           <p className="text-xs text-slate-500">
-            Waiting list, capacity planning, AI model quality and storage integrity.
+            Waiting list, capacity planning, clinic inventory and storage integrity.
           </p>
         </div>
       </header>
+      <Inventory isAdmin={isAdmin} />
       <div className="grid gap-5 xl:grid-cols-2">
         <WaitingList />
         <WhatIf />

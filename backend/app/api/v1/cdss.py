@@ -212,6 +212,8 @@ def _png(png_bytes: bytes) -> Response:
 def _overlay_png(found: dict[str, Any]) -> Response:
     # D11: the name comes only from the stored row, never from the client.
     target = _overlay_file_path(int(found["scan_id"]), str(found["model_version"]))
+    if remote := current_app.extensions.get("demo_png"):
+        return _png(remote(target.name))
     if not target.is_file():
         raise ApiError(404, "not_found", "Annotated overlay image not found.")
     return _png(target.read_bytes())
@@ -260,6 +262,8 @@ def get_cdss_explanation(result_id: int) -> Response:
     target = _overlay_file_path(
         int(found["scan_id"]), str(found["model_version"]), "_xai"
     )
+    if remote := current_app.extensions.get("demo_png"):
+        return _png(remote(target.name))
     if not target.is_file():
         raise ApiError(404, "not_found", "No explanation has been generated yet.")
     return _png(target.read_bytes())

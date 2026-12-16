@@ -1,8 +1,8 @@
 # Database: ERD and data dictionary
 
-Generated from the SQLAlchemy models (`backend/app/models`), so it matches migrations `0001`–`0011`. PostgreSQL 16/17 with `btree_gist`. Every foreign key is `ON DELETE RESTRICT` (no hard deletes of clinical data); `audit_log` is append-only (trigger).
+Generated from the SQLAlchemy models (`backend/app/models`), so it matches migrations `0001`–`0013`. PostgreSQL 16/17 with `btree_gist`. Every foreign key is `ON DELETE RESTRICT` (no hard deletes of clinical data); `audit_log` is append-only (trigger).
 
-**38 tables.**
+**41 tables** (plus `alembic_version`).
 
 ## Identity & access
 
@@ -681,6 +681,16 @@ erDiagram
         text note
         timestamptz created_at
     }
+    key_image {
+        int key_image_id PK
+        int scan_id FK
+        int record_id FK
+        int created_by FK
+        varchar title
+        text note
+        bytea image_png
+        timestamptz created_at
+    }
     cdss_result {
         int result_id PK
         int scan_id FK
@@ -700,6 +710,9 @@ erDiagram
     patient ||--o{ scan : "patient_id"
     scan ||--o{ annotation : "scan_id"
     scan ||--o{ cdss_result : "scan_id"
+    scan ||--o{ key_image : "scan_id"
+    medical_record ||--o{ key_image : "record_id"
+    staff ||--o{ key_image : "created_by"
     staff ||--o{ annotation : "created_by"
     staff ||--o{ cdss_result : "reviewed_by"
     staff ||--o{ scan : "archived_by"
@@ -757,6 +770,23 @@ Checks: `annotation_type_values`
 | created_at | timestamptz | no | default now() |
 
 Checks: `cdss_confidence_0_to_1`, `cdss_result_review_status_values`, `cdss_image_dimensions_positive`, `cdss_review_has_reviewer`
+
+### `key_image`
+
+| Column | Type | Null | Key / rule |
+| --- | --- | :-: | --- |
+| key_image_id | int | no | PK, default None |
+| scan_id | int | no | FK → scan.scan_id |
+| record_id | int | yes | FK → medical_record.record_id |
+| created_by | int | no | FK → staff.staff_id |
+| title | varchar | no |  |
+| note | text | yes |  |
+| image_png | bytea | no |  |
+| created_at | timestamptz | no | default now() |
+
+Checks: `key_image_not_empty`
+
+`image_png` holds an annotated image (PNG) that a clinician saved from the Image Lab into the patient's record.
 
 ## Coding
 
@@ -1152,3 +1182,53 @@ Checks: `encounter_event_type_values`
 | plan | text | yes |  |
 | amends_note_id | int | yes | FK → clinical_note.note_id |
 | created_at | timestamptz | no | default now() |
+
+## Operations & inventory
+
+```mermaid
+erDiagram
+    stock_item {
+        int item_id PK
+        varchar sku
+        varchar name
+        int quantity
+        int reorder_at
+    }
+    stock_movement {
+        int movement_id PK
+        int item_id FK
+        int user_id FK
+        int change
+        int balance
+        varchar reason
+        timestamptz created_at
+    }
+    stock_item ||--o{ stock_movement : "item_id"
+    user ||--o{ stock_movement : "user_id"
+```
+
+### `stock_item`
+
+| Column | Type | Null | Key / rule |
+| --- | --- | :-: | --- |
+| item_id | int | no | PK, default None |
+| sku | varchar | no | unique |
+| name | varchar | no |  |
+| quantity | int | no | default 0 |
+| reorder_at | int | no |  |
+
+Checks: `stock_item_threshold_nonnegative`, `stock_item_quantity_nonnegative`
+
+### `stock_movement`
+
+| Column | Type | Null | Key / rule |
+| --- | --- | :-: | --- |
+| movement_id | int | no | PK, default None |
+| item_id | int | no | FK → stock_item.item_id |
+| user_id | int | no | FK → user.user_id |
+| change | int | no |  |
+| balance | int | no |  |
+| reason | varchar | no |  |
+| created_at | timestamptz | no | default now() |
+
+Checks: `stock_movement_change_nonzero`

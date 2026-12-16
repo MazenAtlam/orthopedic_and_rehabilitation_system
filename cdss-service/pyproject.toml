@@ -15,18 +15,6 @@ warn_unused_ignores = true
 plugins = ["pydantic.mypy"]
 exclude = ["^build/"]
 
-[[tool.mypy.overrides]]
-# Heavy ML libraries are treated as untyped (Any) on purpose.
-module = ["ultralytics", "ultralytics.*", "torch", "torch.*"]
-ignore_missing_imports = true
-follow_imports = "skip"
-
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 addopts = "-ra"
-markers = [
-    "ultralytics: needs torch + ultralytics installed (skipped otherwise)",
-]
-filterwarnings = [
-    "ignore::DeprecationWarning:ultralytics.*",
-]

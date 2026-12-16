@@ -43,7 +43,7 @@ def test_schema_and_append_only_audit(app, client, tokens):
         client.get("/api/v1/fhir/Encounter", headers=tokens["staff"]).status_code == 200
     )
     engine = app.extensions["ortho_db"]
-    assert len(metadata.tables) == 38
+    assert len(metadata.tables) == 41
     assert set(inspect(engine).get_table_names()) == {
         *metadata.tables,
         "alembic_version",

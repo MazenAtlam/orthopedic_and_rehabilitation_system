@@ -1,4 +1,4 @@
-"""Explainable AI (bonus B2.4): occlusion-sensitivity heatmap.
+"""Occlusion-sensitivity heatmap for the image rules.
 
 The image is covered one grid cell at a time with flat grey and the detector is
 run again. A cell matters when hiding it lowers the model's evidence: the sum

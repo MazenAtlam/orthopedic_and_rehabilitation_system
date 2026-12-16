@@ -5,7 +5,7 @@ from __future__ import annotations
 from datetime import date
 from typing import Any
 
-from flask import Blueprint, Response, jsonify, request
+from flask import Blueprint, Response, jsonify, request, send_file
 from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError
 
@@ -28,6 +28,7 @@ from app.models import (
     Patient,
     Prescription,
 )
+from app.services.prescription_pdf import prescription_pdf
 from app.schemas import (
     ValidationError,
     as_date,
@@ -540,4 +541,25 @@ def list_patient_prescriptions(patient_id: int) -> Response:
         page_size=page_size,
     )
     db.session.commit()
+    return response
+
+
+@records_bp.get("/prescriptions/<int:prescription_id>/pdf")
+@require_patient_or_staff()
+def download_prescription(prescription_id: int) -> Response:
+    """Download the documented prescription with the same EMR access rules."""
+    rx = db.session.get(Prescription, prescription_id)
+    if rx is None:
+        raise ApiError(404, "not_found", "Prescription not found.")
+    _require_record_access(rx.record)
+    pdf = prescription_pdf(rx)
+    write_audit("prescription_pdf_downloaded", f"prescription:{prescription_id}")
+    db.session.commit()
+    response = send_file(
+        pdf,
+        mimetype="application/pdf",
+        as_attachment=True,
+        download_name=f"prescription-{prescription_id}.pdf",
+    )
+    response.headers["Cache-Control"] = "private, no-store"
     return response

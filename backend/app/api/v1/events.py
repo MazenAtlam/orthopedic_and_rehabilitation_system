@@ -18,6 +18,7 @@ from typing import Iterator
 
 from flask import Blueprint, Response, current_app, request, stream_with_context
 from sqlalchemy import or_, select
+from sqlalchemy.exc import OperationalError
 
 from app.auth import current_actor, load_actor
 from app.extensions import db
@@ -65,12 +66,17 @@ def stream() -> Response:
         deadline = time.monotonic() + timeout
         yield f"retry: 3000\nevent: ready\ndata: {json.dumps({'after': last})}\n\n"
         while time.monotonic() < deadline:
-            with engine.connect() as c:
-                rows = c.execute(
-                    query.where(AuditLog.log_id > last)
-                    .order_by(AuditLog.log_id)
-                    .limit(100)
-                ).all()
+            try:
+                with engine.connect() as c:
+                    rows = c.execute(
+                        query.where(AuditLog.log_id > last)
+                        .order_by(AuditLog.log_id)
+                        .limit(100)
+                    ).all()
+            except OperationalError:
+                # Database unavailable for now: end this stream; the browser
+                # reconnects after `retry` with the last id it saw.
+                return
             for row in rows:
                 last = row.log_id
                 topic = topic_of(row.action)

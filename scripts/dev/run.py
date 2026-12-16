@@ -8,19 +8,28 @@ configurations in .run/ and by scripts/dev/start-local.ps1.
     python scripts/dev/run.py cdss        # CDSS service on 5001
     python scripts/dev/run.py hl7-listener  # EMR MLLP listener 2576 + outbox retry
     python scripts/dev/run.py hl7-gateway   # RIS/LIS receiving app, MLLP 2575
+    python scripts/dev/run.py demo-data   # fill every page with linked demo data (once)
+    python scripts/dev/run.py web         # web app (Vite) on 5173
+    python scripts/dev/run.py emr         # EMR client (Vite) on 5174
     python scripts/dev/run.py check       # health of every service
 
 Settings come from, in order: the process environment, the repo's ``.env`` (yours,
 for example SMTP_*), then ``.local/local.env`` (created once with random secrets).
 Everything under .local/ is git-ignored.
+
+Stopping a service (PyCharm's Stop button or Ctrl+C) ends it quietly with
+exit code 0: the service shuts down and the launcher waits for it.
 """
 
 from __future__ import annotations
 
 import os
 import secrets
+import shutil
+import socket
 import subprocess
 import sys
+import time
 import urllib.request
 from pathlib import Path
 
@@ -66,6 +75,7 @@ def local_env() -> dict[str, str]:
         "APP_ENV": "development",
         "DATABASE_URL": f"postgresql+psycopg://hcis_user:{password}@127.0.0.1:{PG_PORT}/hcis_db",
         "DEMO_MODE": "1",
+        "EMAIL_VERIFICATION_REQUIRED": "false",
         "SEED_ON_START": "false",
         "LOAD_ICD10_ON_START": "false",
         "CORS_ORIGINS": "http://localhost:5173,http://127.0.0.1:5173,http://localhost:5174",
@@ -75,14 +85,13 @@ def local_env() -> dict[str, str]:
         "LOCAL_VIEWER_GATEWAY": "true",
         "CDSS_URL": "http://127.0.0.1:5001",
         "CDSS_OVERLAY_DIR": str(LOCAL / "cdss-overlays"),
-        "CDSS_MODEL_PATH": str(ROOT / "cdss-service" / "models" / "model.pt"),
         "CDSS_MODEL_CONFIG": str(ROOT / "cdss-service" / "models" / "config.json"),
-        "CDSS_DETECTOR_BACKEND": "ultralytics",
-        "CDSS_TORCH_THREADS": "2",
         "HL7_GATEWAY_HOST": "127.0.0.1",
         "HL7_GATEWAY_PORT": "2575",
         "HL7_LISTEN_PORT": "2576",
         "PG_BIN": str(PG_BIN),
+        # Quiet dev console: request lines on stdout, no dev-server banner.
+        "HCIS_DEV_CONSOLE": "1",
     }
     env = defaults | read_env(generated) | read_env(ROOT / ".env")
     env = env | {k: v for k, v in os.environ.items() if k in env}
@@ -94,7 +103,57 @@ def local_env() -> dict[str, str]:
 
 def run(cmd: list[str], cwd: Path, env: dict[str, str]) -> int:
     print("$", " ".join(str(c) for c in cmd), flush=True)
-    return subprocess.call([str(c) for c in cmd], cwd=cwd, env=env)
+    child = subprocess.Popen([str(c) for c in cmd], cwd=cwd, env=env)
+    try:
+        return child.wait()
+    except KeyboardInterrupt:
+        # Ctrl+C / Stop reaches the child too; let it shut down by itself.
+        try:
+            child.wait(timeout=10)
+        except (KeyboardInterrupt, subprocess.TimeoutExpired):
+            child.kill()
+            child.wait()
+        print("Stopped.", flush=True)
+        return 0
+
+
+SERVICE_PORTS = {
+    "backend": (5000, "Backend API"),
+    "cdss": (5001, "CDSS service"),
+    "hl7-gateway": (2575, "HL7 RIS/LIS gateway"),
+    "hl7-listener": (2576, "HL7 EMR listener"),
+    "web": (5173, "Web app"),
+    "emr": (5174, "EMR client"),
+}
+
+
+def port_in_use(port: int) -> bool:
+    """Vite listens on ::1 only, Flask on 127.0.0.1: check both."""
+    for family, host in ((socket.AF_INET, "127.0.0.1"), (socket.AF_INET6, "::1")):
+        try:
+            with socket.socket(family, socket.SOCK_STREAM) as sock:
+                sock.settimeout(0.5)
+                if sock.connect_ex((host, port)) == 0:
+                    return True
+        except OSError:
+            continue
+    return False
+
+
+def already_running(command: str) -> bool:
+    """True (with a short note) when the service's port is already taken,
+    for example by an earlier start that is still running."""
+    if command not in SERVICE_PORTS:
+        return False
+    port, name = SERVICE_PORTS[command]
+    if not port_in_use(port):
+        return False
+    print(
+        f"{name} is already running on port {port}; nothing to start. "
+        f"Stop the other copy first to restart it.",
+        flush=True,
+    )
+    return True
 
 
 def pg_running() -> bool:
@@ -106,6 +165,44 @@ def pg_running() -> bool:
         )
         == 0
     )
+
+
+def pg_ready() -> bool:
+    return (
+        subprocess.call(
+            [str(PG_BIN / "pg_isready"), "-h", "127.0.0.1", "-p", str(PG_PORT)],
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+        )
+        == 0
+    )
+
+
+def ensure_db(env: dict[str, str], wait: float = 60.0) -> bool:
+    """Start PostgreSQL if needed and wait until it accepts connections, so
+    nothing connects while it is still "starting up"."""
+    if pg_ready():
+        return True
+    if not pg_running():
+        start_db(env)
+    deadline = time.monotonic() + wait
+    while time.monotonic() < deadline:
+        if pg_ready():
+            return True
+        time.sleep(0.5)
+    print("PostgreSQL is not accepting connections: see .local/postgres.log")
+    return False
+
+
+def vite(app_dir: Path, env: dict[str, str]) -> int:
+    """Run Vite with node directly (not npm.cmd), so stopping it does not
+    ask "Terminate batch job (Y/N)?" and exits cleanly."""
+    node = shutil.which("node")
+    script = app_dir / "node_modules" / "vite" / "bin" / "vite.js"
+    if not node or not script.exists():
+        print(f"Run `npm install` in {app_dir.name}/ first (and install Node.js).")
+        return 1
+    return run([node, script], app_dir, env)
 
 
 def check(env: dict[str, str]) -> int:
@@ -176,12 +273,14 @@ def start_db(env: dict[str, str]) -> int:
         creationflags=getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0)
         | getattr(subprocess, "DETACHED_PROCESS", 0),
     )
-    print(
-        "PostgreSQL is running."
-        if pg_running()
-        else "PostgreSQL failed: see .local/postgres.log"
-    )
-    return code
+    deadline = time.monotonic() + 60
+    while not pg_ready() and time.monotonic() < deadline:
+        time.sleep(0.5)
+    if pg_ready():
+        print("PostgreSQL is running.")
+        return 0
+    print("PostgreSQL failed: see .local/postgres.log")
+    return code or 1
 
 
 def main() -> int:
@@ -189,7 +288,13 @@ def main() -> int:
     env = local_env()
     backend = ROOT / "backend"
     if command == "db":
-        return start_db(env)
+        return 0 if ensure_db(env) else 1
+    needs_db = {"migrate", "seed", "migrate-seed", "backend", "hl7-listener"}
+    needs_db |= {"simulate", "demo-data"}
+    if already_running(command):
+        return 0
+    if command in needs_db and not ensure_db(env):
+        return 1
     if command == "migrate":
         return run([PY, "-m", "alembic", "upgrade", "head"], backend, env)
     if command == "seed":
@@ -206,8 +311,6 @@ def main() -> int:
             [PY, "-m", "flask", "--app", "wsgi", "seed-terminology"], backend, env
         )
     if command == "backend":
-        if not pg_running():  # the database must be up before the API
-            start_db(env)
         return run(
             [
                 PY,
@@ -265,6 +368,12 @@ def main() -> int:
             backend,
             env,
         )
+    if command == "demo-data":
+        return run([PY, "-m", "flask", "--app", "wsgi", "demo-data"], backend, env)
+    if command == "web":
+        return vite(ROOT / "frontend", env)
+    if command == "emr":
+        return vite(ROOT / "emr-client", env)
     if command == "check":
         return check(env)
     print(__doc__)
@@ -272,4 +381,8 @@ def main() -> int:
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    try:
+        sys.exit(main())
+    except KeyboardInterrupt:  # stopped before a service started
+        print("Stopped.", flush=True)
+        sys.exit(0)

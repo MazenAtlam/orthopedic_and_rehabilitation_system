@@ -9,7 +9,7 @@ Orthopedic and Rehabilitation System, Team 03. This runbook covers the DICOM and
 | Service | Image / code | Reachable from the browser? |
 | --- | --- | --- |
 | `orthanc` | `orthancteam/orthanc:26.8.2` with the DICOMweb and OHIF plugins (`imaging/orthanc/orthanc.json`) | **No.** Only through Nginx at `/ohif/` and `/dicom-web/`, after the viewer check. Port 4242 (DICOM protocol) is open for imaging devices. |
-| `cdss-service` | `cdss-service/` (Flask + YOLOv8 on CPU, see `cdss-service/README.md`) | **No.** It is on the `imaging_internal` network only, with no published port and no internet. Only the backend calls `POST /internal/analyze`, with the `X-Service-Key` header. |
+| `cdss-service` | `cdss-service/` (Flask + PyTorch fuzzy model on CPU, see `cdss-service/README.md`) | **No.** It is on the `imaging_internal` network only, with no published port and no internet. Only the backend calls `POST /internal/analyze`, with the `X-Service-Key` header. |
 | `backend` | `/api/v1/scans…` routes in `backend/app/api/v1/imaging.py` (upload, viewer, notes) and `backend/app/api/v1/cdss.py` (AI analyze, result, review, overlay) | Yes, through Nginx at `/api/` |
 | `nginx` | `nginx/default.conf.template` | Yes, port 80 |
 
@@ -69,9 +69,10 @@ For realistic images, use public datasets, for example FracAtlas radiographs (CC
 | 6 | Staff | Run AI Analysis on the CT series | `Multi-image studies are not supported in v1…` (D12). Nothing is stored. |
 | 7 | Patient (owner) | My Profile → My Imaging Studies | Sees the study; the AI panel says no reviewed result yet. |
 | 8 | Staff | Accept | Status changes to **ACCEPTED**; a second review returns `409` and the panel refreshes. |
-| 9 | Patient (owner) | Refresh | The accepted result is now visible. With no boxes, no percentage is shown and the text says a fracture is not excluded. |
+| 9 | Patient (owner) | Refresh | The accepted result is now visible with its fracture probability. With no boxes the finding is *No fracture detected* and the text says a fracture is not excluded. |
 | 10 | Staff | Measurements & Notes → Length 12.5 mm + note → Save | Saved to the patient record; the patient sees it read-only. Accepted AI boxes are listed as "AI box accepted". |
-| 11 | Staff | With two studies, click Compare Studies | Two viewers side by side (current vs comparison). |
+| 11 | Staff | With two studies, click Compare Studies | Two viewers side by side (current vs comparison), for example the CT and the MRI of the same knee. |
+| 12 | Staff | Image lab → draw a measurement → *Save annotated image to record* | The image with its drawings appears under *Annotated images in record*; the patient sees it read-only. |
 | 12 | Other patient | Open `/api/v1/scans/<id>/viewer-token` of someone else's scan | `403` |
 | 13 | Anyone | Open `http://localhost/dicom-web/studies` without a viewer cookie | `403` |
 | 14 | Admin | Any `/api/v1/scans…` call | `403` (admins have no image access) |
@@ -87,12 +88,9 @@ docker compose exec backend python -m scripts.cdss_e2e /tmp/ok.dcm --invalid /tm
 
 ## 5. The AI model (F22)
 
-Training follows Workstream A of the Phase 3 CDSS plan (YOLOv8s on FracAtlas, threshold chosen on validation only). Its outputs go to `cdss-service/models/`:
+The service runs **OrthoFuzzyNet** (`ortho-fuzzy-v1.0`, `cdss-service/app/fuzzy_model.py`): a PyTorch fuzzy-logic model with fixed parameters in `cdss-service/models/config.json` (smoothing, feature gains, sigmoid memberships, rule weight, `conf_threshold` 0.5, `max_det` 3). There are no weights to train or download. It reports the boxes, the finding and `Fracture probability: NN%` in the report text. See `cdss-service/README.md` for the rules. After changing `config.json`, bump `model_version` and restart the service.
 
-- `model.pt` (YOLOv8 detection weights, one class `fracture`)
-- `config.json` (`model_version`, `weights_sha256`, `imgsz`, `class_names`, `conf_threshold`, `nms_iou`, `max_det`, …)
-
-The service checks the SHA-256 at startup and refuses to start on a mismatch. After replacing the files, run `docker compose restart cdss-service` and check `docker compose exec cdss-service python -m app.cli health`. Model files are ignored by Git; share them separately (Git LFS or a GitHub Release).
+The *Historical ML evaluation* card on the Operations page shows the archived numbers of the earlier YOLOv8s detector and is kept for reference only.
 
 ## 6. Automated tests
 
@@ -106,7 +104,7 @@ The service checks the SHA-256 at startup and refuses to start on a mismatch. Af
 
 ## 7. Known limits
 
-- **F20 filters:** the sharpening, smoothing and noise-reduction filters are not built in the viewer. OHIF provides window/level presets, zoom, pan, rotate, MPR and 3D; custom filters need an OHIF extension. Exact reference definitions are in `docs/f20-references/`.
+- **F20 filters:** sharpening, smoothing and noise reduction are in the Image Lab tab (original vs processed), not inside OHIF. Reference definitions are in `docs/f20-references/`.
 - **Viewer cross-origin isolation:** when OHIF is embedded in the page, some decoders may run without `SharedArrayBuffer`. Use the viewer's **Full screen** link for heavy 3D work.
 - **Reset password** checks the account by email only, as requested for this prototype. A production system must send a one-time link by email. A reset ends every existing session of the account.
 - **AI scope:** single-image CR/DX radiographs only (D12).

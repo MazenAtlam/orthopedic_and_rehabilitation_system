@@ -33,7 +33,15 @@ class Analyzer:
         image = dicom_io.preprocess(ds)
         del ds
         # 6. Predict at the stored threshold, max_det from config.json.
-        raw = self.detector.predict(image.rgb)
+        probability: float | None = None
+        memberships: dict[str, float] | None = None
+        assess = getattr(self.detector, "assess", None)
+        if assess is not None:
+            assessment, raw = assess(image.rgb)
+            probability = assessment.fracture_probability
+            memberships = assessment.memberships
+        else:
+            raw = self.detector.predict(image.rgb)
         # 7. Normalize, clamp, sort.
         detections = postprocess.normalize_boxes(
             raw,
@@ -50,6 +58,8 @@ class Analyzer:
             detections,
             image.width,
             image.height,
+            probability,
+            memberships,
         )
         # 9. Overlay {scan_id}_{model_version}.png, atomic write.
         name = overlay.overlay_filename(req.scan_id, result.model_version)

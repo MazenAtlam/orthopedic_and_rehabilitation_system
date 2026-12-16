@@ -333,7 +333,15 @@ def record_cdss_result(
             )
 
     finding = as_text(payload.get("finding"), "finding", maximum=150)
-    expected = _expected_finding(len(detections))
+    count = len(detections)
+    expected = _expected_finding(count)
+    if model_version.startswith("ortho-rules-"):
+        region = "region" if count == 1 else "regions"
+        expected = (
+            f"{count} image {region} flagged for review"
+            if count
+            else "No region flagged by the image rules"
+        )
     if finding != expected:
         raise ApiError(
             422,

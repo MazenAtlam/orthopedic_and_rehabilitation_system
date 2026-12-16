@@ -114,14 +114,14 @@ def test_truncated_dicom_is_rejected() -> None:
         dicom_io.preprocess(ds)
 
 
-@pytest.mark.parametrize("modality", ["CT", "MR", "US", ""])
+@pytest.mark.parametrize("modality", ["US", "NM", ""])
 def test_wrong_modality_is_rejected(modality: str) -> None:
     with pytest.raises(UnsupportedImage, match="modality"):
         dicom_io.validate(make_dataset(modality=modality))
 
 
-@pytest.mark.parametrize("modality", ["CR", "DX"])
-def test_cr_and_dx_are_accepted(modality: str) -> None:
+@pytest.mark.parametrize("modality", ["CR", "DX", "CT", "MR"])
+def test_supported_modalities_are_accepted(modality: str) -> None:
     dicom_io.validate(make_dataset(modality=modality))
 
 

@@ -56,6 +56,7 @@ import type {
   RehabSession,
   Scan,
   ScanAnnotation,
+  KeyImage,
   ServiceItem,
   Staff,
   SystemReport,
@@ -192,6 +193,8 @@ export const clinicalApi = {
       instructions?: string | null;
     },
   ) => apiClient.post<Prescription>(`/records/${recordId}/prescriptions`, data),
+  prescriptionPdf: (id: number) =>
+    apiClient.get<Blob>(`/prescriptions/${id}/pdf`, { responseType: 'blob' }),
   getPatientPrescriptions: (patientId: number) =>
     apiClient.get<Prescription[]>(`/patients/${patientId}/prescriptions`),
 };
@@ -314,6 +317,13 @@ export const imagingApi = {
     apiClient.patch<ScanAnnotation>(`/annotations/${annotationId}`, { note }),
   deleteAnnotation: (annotationId: number) =>
     apiClient.delete<void>(`/annotations/${annotationId}`),
+  // Bonus B2: annotated images saved into the patient record.
+  listKeyImages: (scanId: number) => apiClient.get<KeyImage[]>(`/scans/${scanId}/key-images`),
+  saveKeyImage: (scanId: number, data: { image: string; title?: string; note?: string | null }) =>
+    apiClient.post<KeyImage>(`/scans/${scanId}/key-images`, data),
+  keyImageBlob: (keyImageId: number) =>
+    apiClient.get<Blob>(`/key-images/${keyImageId}/image`, { responseType: 'blob' }),
+  deleteKeyImage: (keyImageId: number) => apiClient.delete<void>(`/key-images/${keyImageId}`),
   // Image lab (MPR, filters, measurements, 3D) and DICOM quality control.
   getSeries: (scanId: number) => apiClient.get<VolumeMeta>(`/scans/${scanId}/series`),
   getVolume: (scanId: number) =>
@@ -436,6 +446,25 @@ export const recordApi = {
 };
 
 export const operationsApi = {
+  inventory: () =>
+    apiClient.get<
+      {
+        item_id: number;
+        sku: string;
+        name: string;
+        quantity: number;
+        reorder_at: number;
+        low_stock: boolean;
+      }[]
+    >('/operations/inventory'),
+  createStock: (data: { sku: string; name: string; reorder_at: number }) =>
+    apiClient.post('/operations/inventory', data),
+  adjustStock: (id: number, data: { change: number; reason: string }) =>
+    apiClient.post(`/operations/inventory/${id}/movements`, data),
+  stockHistory: (id: number) =>
+    apiClient.get<
+      { movement_id: number; change: number; balance: number; reason: string; created_at: string }[]
+    >(`/operations/inventory/${id}/movements`),
   waitingList: () => apiClient.get<WaitingItem[]>('/scheduling/waiting-list'),
   simulate: (body: SimulationInputs) =>
     apiClient.post<SimulationResult>('/scheduling/simulate', body),

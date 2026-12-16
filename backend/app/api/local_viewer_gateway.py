@@ -19,9 +19,12 @@ from collections.abc import Iterator
 
 from flask import Blueprint, Response, current_app, request
 
-from app.auth.viewer import is_request_allowed
+from app.auth.viewer import COOKIE_PREFIX, is_request_allowed
+from app.extensions import limiter
 
 local_viewer_gateway = Blueprint("local_viewer_gateway", __name__)
+# One authorized viewer can request hundreds of assets and frames.
+limiter.exempt(local_viewer_gateway)
 
 # Hop-by-hop and encoding headers are not passed through.
 _SKIP = {
@@ -50,6 +53,10 @@ def dicom_web(path: str) -> Response:
 def _forward() -> Response:
     original = request.full_path if request.query_string else request.path
     if not is_request_allowed(original, dict(request.cookies)):
+        if _patient_wide_search():
+            # OHIF also looks for the patient's other studies; the viewer cookie
+            # grants one study, so the answer is "none" instead of an error.
+            return Response("[]", status=200, mimetype="application/dicom+json")
         return Response(status=403)
     base = urllib.parse.urlsplit(str(current_app.config["ORTHANC_URL"]))
     headers = {
@@ -88,3 +95,12 @@ def _forward() -> Response:
             conn.close()
 
     return Response(body(), status=reply.status, headers=out)
+
+
+def _patient_wide_search() -> bool:
+    """A QIDO study search by patient (no study UID) from a signed-in viewer."""
+    return (
+        request.path.rstrip("/") == "/dicom-web/studies"
+        and "StudyInstanceUID" not in request.args
+        and any(name.startswith(COOKIE_PREFIX) for name in request.cookies)
+    )

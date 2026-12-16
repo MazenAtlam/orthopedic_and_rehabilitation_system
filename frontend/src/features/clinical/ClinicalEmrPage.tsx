@@ -1,3 +1,4 @@
+import { PrescriptionDownload } from './PrescriptionDownload';
 import React, { useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { FileCode2, Pill, HeartPulse, Plus, AlertCircle } from 'lucide-react';
@@ -441,9 +442,10 @@ export const ClinicalEmrPage: React.FC = () => {
                         `Visit #${rx.record_id}`}
                     </p>
                   </div>
-                  <span className="text-xs text-slate-400">
-                    {rx.created_at ? formatDate(rx.created_at) : `Record #${rx.record_id}`}
-                  </span>
+                  <div className="text-right">
+                    <p className="text-xs text-slate-500">Visit #{rx.record_id}</p>
+                    <PrescriptionDownload id={rx.prescription_id} />
+                  </div>
                 </div>
               ))}
             </div>

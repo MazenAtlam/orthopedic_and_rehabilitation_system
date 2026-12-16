@@ -69,6 +69,21 @@ server {
         proxy_set_header Cookie "";
     }
 
+    # OHIF also searches the patient's other studies; a viewer cookie grants
+    # one study, so that search gets an empty answer instead of a 403.
+    location = /dicom-web/studies {
+        if ($arg_StudyInstanceUID = "") {
+            default_type application/dicom+json;
+            return 200 '[]';
+        }
+        auth_request /_viewer_auth;
+        set $orthanc_upstream http://orthanc:8042;
+        proxy_pass $orthanc_upstream;
+        proxy_set_header Host $host;
+        proxy_set_header Authorization "Basic ${ORTHANC_BASIC_AUTH}";
+        proxy_set_header Cookie "";
+    }
+
     location /dicom-web/ {
         auth_request /_viewer_auth;
         set $orthanc_upstream http://orthanc:8042;

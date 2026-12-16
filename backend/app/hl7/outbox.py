@@ -90,11 +90,14 @@ def send_now(session: Session, row: Hl7Message) -> Hl7Message:
         return row
     row.attempts += 1
     try:
-        reply_raw = mllp.send(
-            *target,
-            row.raw,
-            timeout=float(current_app.config.get("HL7_TIMEOUT_SECONDS", 5)),
-        )
+        if relay := current_app.extensions.get("demo_mllp"):
+            reply_raw = relay(row.raw)
+        else:
+            reply_raw = mllp.send(
+                *target,
+                row.raw,
+                timeout=float(current_app.config.get("HL7_TIMEOUT_SECONDS", 5)),
+            )
         reply = parse(reply_raw)
         code = reply.get("MSA-1") or "AE"
         row.ack_code = code[:2]
@@ -132,6 +135,8 @@ def due(
         Hl7Message.status.in_([Hl7Status.pending, Hl7Status.retrying]),
         or_(Hl7Message.next_attempt_at.is_(None), Hl7Message.next_attempt_at <= _now()),
     )
+    if cutoff := current_app.config.get("DEMO_INTERFACE_START"):
+        statement = statement.where(Hl7Message.created_at >= cutoff)
     if ids is not None:
         statement = statement.where(Hl7Message.message_id.in_(ids))
     return list(session.scalars(statement.order_by(Hl7Message.message_id).limit(limit)))

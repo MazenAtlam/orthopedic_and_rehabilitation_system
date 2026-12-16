@@ -18,13 +18,18 @@ const UNITS: Partial<Record<AnnotationType, string>> = { length: 'mm', angle: '�
 function describeAnnotation(annotation: ScanAnnotation): string {
   if (annotation.type === 'bbox') {
     // C8 / decision D19: AI boxes are shown without a percentage.
+    const version = annotation.data?.model_version;
+    if (typeof version === 'string' && version.startsWith('ortho-rules-')) {
+      return 'Reviewed image region';
+    }
     const label = typeof annotation.data?.label === 'string' ? annotation.data.label : '';
     return label ? `AI box accepted: ${label}` : 'AI box accepted';
   }
   const value = annotation.data?.value;
   const unit = typeof annotation.data?.unit === 'string' ? annotation.data.unit : '';
   if (typeof value === 'number' || typeof value === 'string') {
-    return `${value}${unit === '°' ? '' : ' '}${unit}`.trim();
+    const shown = typeof value === 'number' ? Number(value.toFixed(1)) : value;
+    return `${shown}${unit === '°' ? '' : ' '}${unit}`.trim();
   }
   return '';
 }

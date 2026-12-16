@@ -1,3 +1,4 @@
+import { MyPrescriptions } from '../clinical/PrescriptionDownload';
 import React from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { rehabApi } from '../../api/endpoints';
@@ -32,6 +33,7 @@ export const MyRecordPage: React.FC = () => {
       {plans.data?.map((plan) => (
         <ExerciseCoach key={plan.plan_id} planId={plan.plan_id} />
       ))}
+      <MyPrescriptions patientId={patientId} />
       <ClinicalRecordPanel patientId={patientId} />
     </div>
   );

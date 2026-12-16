@@ -8,6 +8,7 @@ import type { Scan } from '../../types';
 import { formatDate } from '../../utils/formatters';
 import { AnnotationsPanel } from './AnnotationsPanel';
 import { CdssResultPanel } from './CdssResultPanel';
+import { KeyImagesPanel } from './KeyImagesPanel';
 import { ScanUploadForm } from './ScanUploadForm';
 import { OhifCompareLink, ViewerFrame } from './ViewerFrame';
 import { ImageLab } from './lab/ImageLab';
@@ -229,6 +230,7 @@ export const PatientImagingPanel: React.FC<PatientImagingPanelProps> = ({
               )}
             </aside>
             <AnnotationsPanel scanId={primary.scan_id} canAnnotate={isClinical} />
+            <KeyImagesPanel scanId={primary.scan_id} canManage={isClinical} />
           </div>
 
           <div className="lg:col-span-3 space-y-4">

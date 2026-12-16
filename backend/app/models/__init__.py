@@ -20,9 +20,11 @@ from app.models.imaging import (
     Annotation,
     AnnotationType,
     CdssResult,
+    KeyImage,
     ReviewStatus,
     Scan,
 )
+from app.models.inventory import StockItem, StockMovement
 from app.models.medical_record import MedicalRecord, MedicalRecordVersion
 from app.models.patient import Gender, Patient
 from app.models.clinical import (
@@ -66,6 +68,8 @@ from app.models.user import User, UserRole
 metadata = Base.metadata
 
 __all__ = [
+    "StockItem",
+    "StockMovement",
     "ExerciseAttempt",
     "ExerciseLimit",
     "ActiveStatus",
@@ -100,6 +104,7 @@ __all__ = [
     "AccountToken",
     "Annotation",
     "AnnotationType",
+    "KeyImage",
     "Appointment",
     "AppointmentStatus",
     "AppointmentType",

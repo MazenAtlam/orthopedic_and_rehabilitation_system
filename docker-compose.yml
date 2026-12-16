@@ -166,17 +166,14 @@ services:
       ORTHANC_URL: ${ORTHANC_URL:-http://orthanc:8042}
       ORTHANC_USERNAME: ${ORTHANC_USER:-orthanc}
       ORTHANC_PASSWORD: ${ORTHANC_PASSWORD:-orthanc}
-      CDSS_MODEL_PATH: ${CDSS_MODEL_PATH:-/app/models/model.pt}
       CDSS_MODEL_CONFIG: ${CDSS_MODEL_CONFIG:-/app/models/config.json}
       CDSS_OVERLAY_DIR: ${CDSS_OVERLAY_DIR:-/data/cdss/overlays}
       CDSS_REQUEST_TIMEOUT: ${CDSS_REQUEST_TIMEOUT:-30}
-      CDSS_DETECTOR_BACKEND: ${CDSS_DETECTOR_BACKEND:-ultralytics}
-      CDSS_TORCH_THREADS: ${CDSS_TORCH_THREADS:-2}
       CDSS_MAX_DICOM_MB: ${CDSS_MAX_DICOM_MB:-100}
       CDSS_LOG_LEVEL: ${CDSS_LOG_LEVEL:-INFO}
       DEMO_DIR: /app/demo
     volumes:
-      - ./cdss-service/models:/app/models:ro   # model.pt + config.json from Workstream A
+      - ./cdss-service/models:/app/models:ro   # rules settings
       - ./cdss-service/demo:/app/demo:ro       # test DICOMs for scripts/smoke_test.py (dev only)
       - cdss_overlays:/data/cdss/overlays      # read-only in the backend
     networks: [imaging_internal]

@@ -20,10 +20,26 @@ from app.schemas import ORTHANC_ID_RE
 # in anonymize.py as a second line of defence.
 ANONYMIZE_BODY: dict[str, Any] = {"KeepPrivateTags": False}
 
-MULTI_INSTANCE_MESSAGE = (
-    "Multi-image studies are not supported in v1: the study must hold exactly "
-    "one image instance"
-)
+
+def representative_instance(items: list[Any]) -> Any:
+    """The instance analysed for a study: the only one, or the middle slice.
+
+    Instances are ordered by Instance Number (then by ID) so CT and MR series
+    give the central slice. The backend uses the same rule for the preview.
+    """
+
+    def key(item: Any) -> tuple[int, str]:
+        if isinstance(item, dict):
+            tags = item.get("MainDicomTags") or {}
+            try:
+                number = int(str(tags.get("InstanceNumber", "")).strip())
+            except ValueError:
+                number = 0
+            return number, str(item.get("ID", ""))
+        return 0, str(item)
+
+    ordered = sorted(items, key=key)
+    return ordered[len(ordered) // 2]
 
 
 class OrthancClient:
@@ -44,7 +60,7 @@ class OrthancClient:
             self._session.auth = (username, password)
 
     def get_single_instance_id(self, study_id: str) -> str:
-        """Return the only instance ID of the study, enforcing D12."""
+        """Return the instance to analyse: the only one or the middle slice."""
         _check_id(study_id)
         try:
             resp = self._session.get(
@@ -66,9 +82,7 @@ class OrthancClient:
             raise OrthancUnavailable("Orthanc returned an invalid response")
         if len(items) == 0:
             raise UnsupportedImage("The study holds no image instance")
-        if len(items) > 1:
-            raise UnsupportedImage(MULTI_INSTANCE_MESSAGE)
-        item = items[0]
+        item = representative_instance(items)
         # Expanded form ({"ID": ...}) is Orthanc's default; plain strings are
         # accepted too (expand=false).
         instance_id = item.get("ID") if isinstance(item, dict) else item

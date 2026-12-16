@@ -1,27 +1,22 @@
 {
-  "model_version": "ortho-det-v1.0",
-  "weights_sha256": "b63ebc09f9cdcd688d0841918c1081b302b40736301ffd43a0f4dc5982cd23b4",
-  "imgsz": 640,
+  "model_version": "ortho-fuzzy-v1.0",
   "class_names": ["fracture"],
-  "conf_threshold": 0.035,
-  "nms_iou": 0.7,
+  "conf_threshold": 0.5,
   "max_det": 3,
-  "split_sha256": "5b8d1c4aa1dfb180b3802ed113ca4f3ddca0b96ccbefdc1172d37d60e10ebe94",
-  "d2_target_sensitivity": 0.85,
-  "library_versions": {
-    "ultralytics": "8.4.233",
-    "torch": "2.14.1+cu130",
-    "pydicom": "3.0.2",
-    "Pillow": "13.0.0",
-    "numpy": "2.4.6",
-    "pandas": "2.2.3",
-    "scikit-learn": "1.6.1",
-    "imagehash": "4.3.2",
-    "matplotlib": "3.10.0"
-  },
-  "training_record": "training/artifacts/ortho-det-v1.0/config.json",
-  "decisions": {
-    "D18": "max_det 3: only the 3 highest-confidence boxes above conf_threshold are returned, drawn and counted",
-    "D19": "no confidence value is drawn on the overlay or shown on screen"
+  "fuzzy": {
+    "smooth_sigma": 1.2,
+    "gap_offset": 5,
+    "log_sigma": 2.0,
+    "bone_quantile": 0.55,
+    "feature_gain": 100,
+    "gap_center": 2.2,
+    "gap_slope": 0.4,
+    "edge_center": 2.8,
+    "edge_slope": 0.35,
+    "texture_center": 18.0,
+    "texture_slope": 3.0,
+    "bone_center": 0.35,
+    "bone_slope": 0.08,
+    "rule2_weight": 0.8
   }
 }

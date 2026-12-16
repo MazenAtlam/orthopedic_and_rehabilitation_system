@@ -6,7 +6,8 @@ import { extractApiError } from '../../api/client';
 import { authApi } from '../../api/endpoints';
 import { useAuthStore } from '../../store/authStore';
 import { PasswordInput } from '../../components/ui/PasswordInput';
-import { EMAIL_PLACEHOLDER } from '../../utils/validation';
+import { validateEmail, EMAIL_PLACEHOLDER } from '../../utils/validation';
+import { SHOW_DEV_MAILBOX } from '../../api/env';
 import { AuthCard, DevMailboxHint, ErrorAlert, SuccessAlert } from './AuthCard';
 
 const errorCode = (err: unknown): string | undefined =>
@@ -61,7 +62,7 @@ export const LoginPage: React.FC = () => {
   return (
     <AuthCard title="OrthoRehab HIS" subtitle="Orthopedic & Rehabilitation Information System">
       <ErrorAlert message={error} />
-      {unverified && (
+      {(unverified || (SHOW_DEV_MAILBOX && email.trim() !== '' && !validateEmail(email))) && (
         <button
           type="button"
           onClick={resend}

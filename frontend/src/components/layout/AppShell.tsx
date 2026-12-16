@@ -2,6 +2,7 @@ import React from 'react';
 import { Outlet } from 'react-router-dom';
 import { Sidebar } from './Sidebar';
 import { TopNavbar } from './TopNavbar';
+import { PageGuide } from '../guide/PageGuide';
 
 export const AppShell: React.FC = () => {
   return (
@@ -20,6 +21,7 @@ export const AppShell: React.FC = () => {
           className="flex-1 p-6 overflow-y-auto"
           data-testid="app-main"
         >
+          <PageGuide />
           <Outlet />
         </main>
       </div>

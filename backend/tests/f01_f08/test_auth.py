@@ -419,3 +419,20 @@ def test_token_without_password_version_is_rejected(
         401,
         "login",
     )
+
+
+def test_local_registration_allows_login_and_preserves_optional_verification(client):
+    client.application.config["EMAIL_VERIFICATION_REQUIRED"] = False
+    try:
+        response = client.post("/api/v1/auth/register", json=registration())
+        assert response.status_code == 201
+        assert response.json["verification_required"] is False
+        assert auth_headers(client, "new.patient@hcis.test")
+        resend = client.post(
+            "/api/v1/auth/resend-verification",
+            json={"email": "new.patient@hcis.test"},
+        )
+        assert resend.status_code == 200
+        verify_new_patient(client)
+    finally:
+        client.application.config["EMAIL_VERIFICATION_REQUIRED"] = True

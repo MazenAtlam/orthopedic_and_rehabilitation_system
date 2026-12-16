@@ -17,8 +17,7 @@ from PIL import Image
 from app import anonymize, dicom_io
 from app.app import create_app
 from app.auth import is_valid_service_key
-from app.config import Settings, load_model_config, verify_weights
-from app.detector import StubDetector, build_detector
+from app.config import Settings, load_model_config
 from app.errors import ConfigError, StorageUnavailable
 from app.overlay import overlay_filename, render_overlay, write_overlay_atomic
 from app.schemas import Detection
@@ -127,8 +126,6 @@ def test_settings_from_env_defaults_and_values() -> None:
     )
     assert s.orthanc_url == "http://orthanc:8042"
     assert s.request_timeout == 12.5
-    assert s.model_path == Path("/app/models/model.pt")
-    assert s.detector_backend == "ultralytics"
 
 
 @pytest.mark.parametrize(
@@ -139,7 +136,6 @@ def test_settings_from_env_defaults_and_values() -> None:
         {"CDSS_SERVICE_KEY": "CHANGE_ME_CDSS_service_key_at_least_32_bytes"},
         {"CDSS_SERVICE_KEY": SERVICE_KEY, "CDSS_REQUEST_TIMEOUT": "abc"},
         {"CDSS_SERVICE_KEY": SERVICE_KEY, "CDSS_REQUEST_TIMEOUT": "-1"},
-        {"CDSS_SERVICE_KEY": SERVICE_KEY, "CDSS_DETECTOR_BACKEND": "magic"},
     ],
 )
 def test_settings_reject_bad_env(env: dict[str, str]) -> None:
@@ -154,7 +150,6 @@ def test_settings_reject_bad_env(env: dict[str, str]) -> None:
         {"conf_threshold": 1.5},
         {"conf_threshold": 0},
         {"class_names": []},
-        {"weights_sha256": "abc"},
         {"max_det": 0},
     ],
 )
@@ -182,49 +177,19 @@ def test_missing_or_broken_model_config(tmp_path: Path) -> None:
         load_model_config(tmp_path / "bad.json")
 
 
-def test_weights_sha_mismatch_refuses_start(settings: Settings) -> None:
-    settings.model_path.write_bytes(b"not the right weights")
-    with pytest.raises(ConfigError, match="SHA-256 mismatch"):
-        verify_weights(settings.model_path, "0" * 64)
-    with pytest.raises(ConfigError, match="SHA-256 mismatch"):
-        create_app(settings)  # real startup path, no detector injected
-
-
-def test_missing_weights_refuses_start(settings: Settings) -> None:
-    with pytest.raises(ConfigError, match="not found"):
-        create_app(settings)
-
-
-def test_stub_backend_is_marked_and_deterministic(settings: Settings) -> None:
-    det = build_detector(
-        replace(settings, detector_backend="stub"),
-        load_model_config(settings.model_config_path),
-    )
-    assert isinstance(det, StubDetector)
-    assert det.backend == "stub"
-    assert det.model_version == "ortho-det-v1.0-stub"
-    rgb = np.random.default_rng(1).integers(0, 255, (300, 400, 3), dtype=np.uint8)
-    assert det.predict(rgb) == det.predict(rgb)
-    for box in det.predict(rgb):
-        assert box.confidence > 0.25
-        assert 0 <= box.x1 < box.x2 <= 400 and 0 <= box.y1 < box.y2 <= 300
-
-
 def test_unwritable_overlay_dir_refuses_start(
     settings: Settings, tmp_path: Path
 ) -> None:
     blocker = tmp_path / "file-not-dir"
     blocker.write_text("x")
     with pytest.raises(OSError):
-        create_app(
-            replace(settings, overlay_dir=blocker / "sub", detector_backend="stub")
-        )
+        create_app(replace(settings, overlay_dir=blocker / "sub"))
 
 
 def test_config_json_written_by_mock_script_is_valid() -> None:
     root = Path(__file__).resolve().parents[1]
     path = root / "models" / "config.json"
     if not path.exists():
-        pytest.skip("run scripts/make_mock_model.py first")
+        pytest.skip("rules settings missing")
     cfg = load_model_config(path)
     assert json.loads(path.read_text())["model_version"] == cfg.model_version

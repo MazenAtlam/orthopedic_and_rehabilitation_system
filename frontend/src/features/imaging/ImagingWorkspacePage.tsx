@@ -30,7 +30,7 @@ export const ImagingWorkspacePage: React.FC = () => {
         <div>
           <h1 className="text-2xl font-bold text-slate-900">Orthanc DICOM & CDSS</h1>
           <p className="text-sm text-slate-500">
-            OHIF viewer, AI fracture / joint analysis with clinician review, and saved measurements
+            OHIF viewer, Python image analysis with clinician review, and saved measurements
           </p>
         </div>
         {!isPatient && (

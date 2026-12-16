@@ -1,8 +1,10 @@
 # Orthopedic and Rehabilitation System
 
-A web-based clinical management system for orthopedic clinics and rehabilitation centers. It manages patient registration, appointments, musculoskeletal electronic medical records (EMR), prescriptions, rehabilitation plans, billing, and reports. In Phase 3, it adds an AI-based Clinical Decision Support System (CDSS) for orthopedic scans and an interactive web DICOM viewer, alongside HL7 FHIR R4 data exchange. The final version (Phase 4) adds HL7 v2.5 messaging over MLLP, a Radiology Information System (orders, worklist, reports), a PACS broker with a DICOM modality simulator, SNOMED CT → ICD-10 coding, a full clinical record (allergies, problems, SOAP notes, encounters, consent), and the bonus features listed in [Final scope](#final-scope-phase-4).
+A web-based clinical management system for orthopedic clinics and rehabilitation centers. It manages patient registration, appointments, musculoskeletal electronic medical records (EMR), prescriptions, rehabilitation plans, billing, and reports. In Phase 3, it adds a rules-based Clinical Decision Support System (CDSS) for orthopedic scans and an interactive web DICOM viewer, alongside HL7 FHIR R4 data exchange. The final version (Phase 4) adds HL7 v2.5 messaging over MLLP, a Radiology Information System (orders, worklist, reports), a PACS broker with a DICOM modality simulator, SNOMED CT → ICD-10 coding, a full clinical record (allergies, problems, SOAP notes, encounters, consent), and the bonus features listed in [Final scope](#final-scope-phase-4).
 
 > **Note:** This repository is a university course prototype (Healthcare Information System, Team 03, Faculty of Engineering, Cairo University). It is for educational use only and is not a certified medical product.
+
+[Local submission and demonstration guide](docs/runbooks/local-submission.md)
 
 ## Contents
 
@@ -20,7 +22,7 @@ A web-based clinical management system for orthopedic clinics and rehabilitation
 Reference documents in [`docs/`](docs):
 - [Phase 0 Project Report](docs/design/Phase%200_Description.pdf) — system overview, tools, team, and code style
 - [Phase 1 System Design](docs/design/Phase_1_System_Design.pdf) — architecture, ER diagram, data dictionary, APIs, and RBAC
-- [Phase 1 Design Addendum: CDSS Fracture Detection](docs/design/Phase_1_Design_Changes_CDSS.md) — YOLOv8s detection contract, `cdss_result`/`annotation` schema changes, and FracAtlas split notes
+- [Phase 1 Design Addendum: CDSS Fracture Detection](docs/design/Phase_1_Design_Changes_CDSS.md) — historical YOLOv8s design (the shipped model is now the PyTorch fuzzy model `ortho-fuzzy-v1.0`, same result contract), `cdss_result`/`annotation` schema changes, and FracAtlas split notes
 - [CDSS screen contract (F24)](docs/cdss-contract/CDSS_Screen_Contract_F24.md) — every screen state with real captured API responses (`docs/cdss-contract/fixtures/`)
 - [F20 image enhancement references](docs/f20-references/F20_Image_Enhancement_References.md) — exact filter definitions, window/level presets, reference images and test vectors
 - [Phase 2 Runbook](docs/runbooks/phase2-core-system.md) — setup, run instructions, and 70 Normal/Edge test cases
@@ -43,7 +45,7 @@ Reference documents in [`docs/`](docs):
 | **Phase 0** | System choice, tools, team roles, repository setup, code style | Done |
 | **Phase 1** | Task division, layered architecture, 17-table ER diagram, API and RBAC design | Done |
 | **Phase 2** | Healthcare system (auth, users, patients, appointments, EMR, rehab, billing, reports, FHIR R4, EMR client) | Done |
-| **Phase 3** | CDSS and DICOM system (Orthanc PACS, OHIF viewer, PyTorch AI model, annotations) | Done — see the [Phase 3 runbook](docs/runbooks/phase3-imaging-cdss.md) |
+| **Phase 3** | CDSS and DICOM system (Orthanc PACS, OHIF viewer, PyTorch fuzzy fracture model, annotations) | Done — see the [Phase 3 runbook](docs/runbooks/phase3-imaging-cdss.md) |
 | **Phase 4** | Final integration: HL7 v2.5, RIS, PACS broker, SNOMED→ICD-10, clinical record, bonuses, user guides | Done — see [Final scope](#final-scope-phase-4) |
 
 ### Final scope (Phase 4)
@@ -53,7 +55,7 @@ Reference documents in [`docs/`](docs):
 | HL7 v2.5 | ADT^A01/A02/A03/A04/A08, ORM^O01, ORU^R01, SIU, QBP^Q21/RSP^K21, ACK; MLLP sender/listener; outbox with retry and replay; message inspector | `backend/app/hl7/`, `hl7-gateway/`, *HL7 Messages* page |
 | RIS | Orders with accession numbers, status machine (Requested → Scheduled → Arrived → In progress → Completed → Reported), radiologist worklist, structured report (Indication, Technique, Findings, Impression), sign-off, dashboard and turnaround | *Radiology (RIS)* page |
 | PACS broker | Modality Worklist (C-FIND), C-STORE, C-ECHO via a pynetdicom simulator; studies matched to orders by accession number | `imaging/modality-simulator/` |
-| Image Lab | Zoom, pan, rotate, window/level presets, MPR (axial/sagittal/coronal), WebGL 3D volume rendering, sharpen/smooth/denoise, distance/angle/area measurements, side-by-side comparison, DICOM QC, bone segmentation with STL export | *DICOM viewer* page |
+| Image Lab | Zoom, pan, rotate, window/level presets, MPR (axial/sagittal/coronal), WebGL 3D volume rendering, sharpen/smooth/denoise, distance/angle/area measurements, side-by-side comparison (for example CT vs MRI of the same knee), save the annotated image into the patient record, DICOM QC, bone segmentation with STL export | *DICOM viewer* page |
 | Coding | Local SNOMED CT subset (fictional demo release) → WHO ICD-10 map rules, clinician confirmation, pending-coding list, billing hold | *Coding & Data Quality* page |
 | Clinical record | MRN, duplicate detection, allergies, problem list, SOAP notes, encounters (outpatient/inpatient ADT), consent, reminders, trends, labs with LOINC and unit normalisation, insurance, FHIR bundle import, record versions | patient chart, *My Record* |
 | Accounts | Email verification and password reset with single-use button links (dev mailbox or SMTP) | `backend/app/services/mail.py` |
@@ -81,7 +83,7 @@ Browser traffic enters through a single Nginx reverse proxy, which routes UI req
 | **Backend API** | Python 3.12, Flask, SQLAlchemy ORM, Alembic, Flask-JWT-Extended, bcrypt | Business rules, JWT authentication, RBAC, audit logging, and FHIR R4 mapping |
 | **Database** | PostgreSQL 16 (`btree_gist`) | Stores users, clinical records, schedules, billing, and append-only audit logs |
 | **Terminology & standards** | HL7 v2.5 (MLLP), HL7 FHIR R4, DICOM (DIMSE + DICOMweb), WHO ICD-10, LOINC, SNOMED CT (demo subset) | Messaging, clinical data exchange and coding |
-| **DICOM & AI** | Orthanc (PACS / DICOMweb), OHIF Viewer, pydicom, pynetdicom, NumPy, WebGL2, Ultralytics YOLOv8s (PyTorch), MediaPipe Pose (browser) | DICOM storage, MPR/3D viewing, segmentation, AI fracture detection, exercise tracking |
+| **DICOM & AI** | Orthanc (PACS / DICOMweb), OHIF Viewer, pydicom, pynetdicom, NumPy, WebGL2, Python image rules, MediaPipe Pose (browser) | DICOM storage, MPR/3D viewing, segmentation, radiograph review prompts, exercise tracking |
 | **DevOps & testing** | Docker Compose, GitHub Actions, Pytest, Jest | Containerized setup, CI checks, and V-Model automated testing |
 
 ### Repository structure
@@ -98,7 +100,7 @@ Browser traffic enters through a single Nginx reverse proxy, which routes UI req
 │   └── tests/                    # unit, f01_f08, and PostgreSQL integration suites
 ├── frontend/                     # React + TypeScript clinic web application
 ├── emr-client/                   # Standalone React HL7 FHIR R4 client
-├── cdss-service/                 # AI / CDSS service (YOLOv8s, explainability heatmaps)
+├── cdss-service/                 # CDSS service (PyTorch fuzzy fracture model and heatmaps)
 ├── hl7-gateway/                  # Separate RIS/LIS receiving application (HL7 v2.5 over MLLP)
 ├── imaging/
 │   ├── orthanc/orthanc.json      # Orthanc DICOMweb + OHIF plugin settings
@@ -279,7 +281,7 @@ Copy the printed token, open http://localhost:5174, paste it into **Access token
 
 ## 5. Data schema
 
-The PostgreSQL database contains **38 application tables** (plus `alembic_version`); the full ERD is in [docs/database/erd.md](docs/database/erd.md). The original 17-table design Full column types and rules are documented in [Phase 1 System Design (Table 3)](docs/design/Phase_1_System_Design.pdf).
+The PostgreSQL database contains **41 application tables** (plus `alembic_version`), created by Alembic migrations `0001`–`0013`. The full ERD and data dictionary are in [docs/database/erd.md](docs/database/erd.md). The original 17-table design, with full column types and rules, is in [Phase 1 System Design (Table 3)](docs/design/Phase_1_System_Design.pdf).
 
 ### Database rules
 
@@ -426,6 +428,10 @@ Status: **implemented and tested** (F16 upload, F21 viewer, B2 notes, F23 CDSS r
 | `GET /scans/:id/viewer-token` | Set a 10-minute HttpOnly viewer cookie for that study and return `ohif_url` | S, P (own) |
 | `GET /scans/:id/annotations` | Saved measurements and notes | S, P (own) |
 | `POST /scans/:id/annotations` | Save a note, length, angle, or arrow (`type`, `data`, `note`) | S |
+| `GET /scans/:id/key-images` | Annotated images saved into the patient record for this study | S, P (own) |
+| `POST /scans/:id/key-images` | Save an annotated image from the Image Lab (`image` PNG data URL up to 8 MB, optional `title`, `note`); linked to the study's medical record | S |
+| `GET /key-images/:id/image` | The saved PNG (audited) | S, P (own) |
+| `DELETE /key-images/:id` | Remove an image you saved | S (author) |
 
 #### CDSS service contract & normalized box coordinate convention
 
@@ -434,7 +440,7 @@ Status: **implemented and tested** (F16 upload, F21 viewer, B2 notes, F23 CDSS r
 ```json
 {
   "scan_id": 12,
-  "model_version": "ortho-det-v1.0",
+  "model_version": "ortho-fuzzy-v1.0",
   "finding": "Possible fracture (2 regions)",
   "confidence": 0.87,
   "detections": [
@@ -443,14 +449,15 @@ Status: **implemented and tested** (F16 upload, F21 viewer, B2 notes, F23 CDSS r
   ],
   "image_width": 1600,
   "image_height": 1200,
-  "report_text": "AI-assisted result, requires clinician review. Possible fracture in 2 regions."
+  "report_text": "AI-assisted result, requires clinician review. Possible fracture in 2 regions. Fracture probability: 87%. ..."
 }
 ```
 
 - **Normalized bounding-box coordinates (`0` to `1`):** in every detection object (and copied `bbox` annotation), `x` and `y` are the **top-left corner** of the box and `w` and `h` are its **width and height**, all expressed as fractions of the image width and height. The origin `(0, 0)` is the top-left corner of the image with `y` pointing downward (`0 <= x <= 1`, `0 <= y <= 1`, `0 < w <= 1`, `0 < h <= 1`, `x + w <= 1`, `y + h <= 1`). Pixel coordinates at any display or source size `(W, H)` are `(x * W, y * H, w * W, h * H)`.
+- **The model (`ortho-fuzzy-v1.0`):** `cdss-service/app/fuzzy_model.py` is a PyTorch `nn.Module` (CPU) with fixed, documented parameters in `cdss-service/models/config.json`; it has no trained weights. It smooths the image, measures four features per tile (a dark cortical gap between brighter bone, edge strength, trabecular irregularity, bone coverage), turns each into a 0–1 fuzzy membership, and combines them with two fuzzy rules (`gap AND edge AND bone`, `0.8 x (texture AND gap AND bone)`). The strongest tiles above the threshold (0.5) become the boxes, and the report adds `Fracture probability: NN%` plus the rule inputs at the strongest region. It accepts CR/DX/DR/RG radiographs and CT/MR studies; for a CT or MR series the middle slice is analysed. On the 12 FracAtlas demo images it labels 11 correctly. It is a decision aid, not a diagnostic device.
 - **Finding and confidence states (two states only):**
   - `N >= 1` detections above the service's `config.json` confidence threshold: `finding` must be `"Possible fracture (1 region)"` or `"Possible fracture (N regions)"` and `confidence` must equal the maximum detection confidence.
-  - `0` detections: `finding` must be `"No fracture detected"`, `confidence` must be `null` (rendered without any percentage in the UI), and the default report line is `"No fracture detected by AI. This does not exclude a fracture."`
+  - `0` detections: `finding` must be `"No fracture detected"`, `confidence` must be `null`, and the default report line is `"No fracture detected by AI. This does not exclude a fracture."`
   - Unreadable or unsupported scans return HTTP `422` from the CDSS service and do not create a `cdss_result` row; the backend passes the service's message through with `422`. Service down, timed out, misconfigured (wrong `CDSS_SERVICE_KEY` → service `401`) or malformed replies return HTTP `502`. A reply whose `scan_id` differs from the requested scan is refused with `422`. There is no `"Inconclusive"` state.
 - **Clinician review & copy-on-accept:** `reviewed_by` is always taken from the clinician's JWT. Accepting a result atomically copies each box into `annotation` with `type = "bbox"`, `created_by = reviewed_by`, and normalized box metadata (`source = "cdss"`, `result_id`, `model_version`). Rejecting copies nothing.
 - **Overlay image naming & access:** any `overlay_path` field returned by the CDSS service is ignored and not persisted. `GET /cdss-results/:id/image?overlay=1` rebuilds the filename from the stored row as `{scan_id}_{model_version}.png` inside `CDSS_OVERLAY_DIR` (bump `model_version` whenever weights or thresholds change). Images are never served as static files and apply the same ownership/acceptance rules as `GET /scans/:id/cdss-result`.
@@ -477,6 +484,18 @@ When `DEMO_MODE=1` and `SEED_ON_START=true`, seven fictional accounts are create
 | `patient2@hcis.test` | Patient | Separate visit (`M54.5`) and partially paid invoice (useful for ownership checks) |
 | `patient3@hcis.test` | Patient | Clean patient account reserved for 5-attempt lockout and deactivation testing |
 | `radiologist1@hcis.test` | Clinical staff (`radiologist`) | Reads the RIS worklist and signs final radiology reports |
+
+### Filling every page with linked demo data
+
+The small seed above leaves many screens empty. To see every dashboard, chart and list filled, run once (after migrate + seed, with the CDSS service running so the demo X-rays get a result):
+
+```bash
+python scripts/dev/run.py demo-data        # PyCharm: "3. Fill every page with linked demo data"
+```
+
+It drives the real API (about 390 calls), so everything is linked the way a user would create it. It adds 4 staff (`dr.hassan@`, `dr.mariam@`, `physio.omar@`, `nurse.heba@hcis.test`) and 8 patients (`mahmoud.fawzy@`, `yasmin.hamdy@`, `ibrahim.nasser@`, `dina.samy@`, `hossam.kamal@`, `rana.tarek@`, `sherif.mostafa@`, `aya.magdy@hcis.test`), all with the password `Test@12345`. Over the last month each patient has a booked and completed visit, notes, allergies, a diagnosis (half still waiting for coding, so their invoices are on hold), a lab result, an imaging order (some reported, some on the smart waiting list), a rehab plan with sessions and home-exercise sets, insurance, an invoice and payments. It also adds stock items (some low), a real-code terminology release, an inpatient stay with a transfer, HL7 traffic, and a likely duplicate patient (`Mahmoud Fawzi`). Running it again does nothing. Every page also has a **How to use this page** box with plain-language steps.
+
+The same command then adds the **imaging studies** (`backend/scripts/demo_imaging.py`, also `flask demo-imaging`): 15 real X-ray, CT and MRI studies (FracAtlas radiographs and orthopaedic CT/MRI images from Wikimedia Commons, credited in `cdss-service/demo/commons/SOURCES.md`) for the demo patients and six more (`hany.abdelaziz@`, `walid.sabry@`, `mariam.fouad@`, `nadia.kamel@`, `laila.hassan@`, `omar.gamal@hcis.test`). Each study is linked to a visit, an order with its accession number and a signed report; the AI result (different findings and fracture probabilities) is accepted, rejected or left pending, and several studies carry measurements and an annotated image saved to the record. The studies span May to December 2026, so CT vs MRI comparison and the patient timeline have real data. Existing studies are skipped, so it is safe to run again.
 
 ### Preloaded service catalog and ICD-10 codes
 
@@ -569,11 +588,11 @@ This project is licensed under the **MIT License** — see the [`LICENSE`](LICEN
 ### Course & open-source acknowledgments
 
 - Taught and supervised in the **Systems and Biomedical Engineering (SBME) Department**, Faculty of Engineering, Cairo University (*Healthcare Information System* course).
-- Built on open healthcare standards and open-source tools, including **HL7 v2.5**, **HL7 FHIR R4**, **DICOM**, **WHO ICD-10**, **LOINC**, **PostgreSQL**, **Flask**, **SQLAlchemy**, **React**, **Orthanc**, **OHIF Viewer**, **pydicom/pynetdicom**, **Ultralytics YOLOv8** and **MediaPipe**.
+- Built on open healthcare standards and open-source tools, including **HL7 v2.5**, **HL7 FHIR R4**, **DICOM**, **WHO ICD-10**, **LOINC**, **PostgreSQL**, **Flask**, **SQLAlchemy**, **React**, **Orthanc**, **OHIF Viewer**, **pydicom/pynetdicom**, **MediaPipe**.
 
 ### Dataset citation
 
-The CDSS fracture detector (`ortho-det-v1.0`) was trained and evaluated on the **FracAtlas** dataset (CC BY 4.0):
+The CDSS fuzzy model (`ortho-fuzzy-v1.0`) was tuned and checked on demo radiographs from the **FracAtlas** dataset (CC BY 4.0), shipped in `cdss-service/demo/fracatlas/`:
 
 > Abedeen, I., Rahman, M. A., Prottyasha, F. Z., Ahmed, T., Chowdhury, T. M., & Shatabda, S. (2023). FracAtlas: A Dataset for Fracture Classification, Localization and Segmentation of Musculoskeletal Radiographs. *Scientific Data*, 10, 521. https://doi.org/10.1038/s41597-023-02432-4
 

@@ -108,6 +108,61 @@ CATALOGUE: list[dict[str, Any]] = [
         "duration": 45,
         "price": "3400.00",
     },
+    # Studies without a code in the LOINC subset above use local codes.
+    {
+        "category": "imaging",
+        "code": "IMG-XR-ANKLE",
+        "display": "XR Ankle 3 views (local code)",
+        "modality": "DX",
+        "body_part": "ANKLE",
+        "duration": 15,
+        "price": "300.00",
+    },
+    {
+        "category": "imaging",
+        "code": "IMG-XR-FOOT",
+        "display": "XR Foot 3 views (local code)",
+        "modality": "DX",
+        "body_part": "FOOT",
+        "duration": 15,
+        "price": "300.00",
+    },
+    {
+        "category": "imaging",
+        "code": "IMG-XR-HAND",
+        "display": "XR Hand 3 views (local code)",
+        "modality": "DX",
+        "body_part": "HAND",
+        "duration": 15,
+        "price": "300.00",
+    },
+    {
+        "category": "imaging",
+        "code": "IMG-CT-FOOT",
+        "display": "CT Ankle and foot without contrast (local code)",
+        "modality": "CT",
+        "body_part": "FOOT",
+        "duration": 30,
+        "price": "1900.00",
+    },
+    {
+        "category": "imaging",
+        "code": "IMG-CT-PELVIS",
+        "display": "CT Pelvis without contrast (local code)",
+        "modality": "CT",
+        "body_part": "PELVIS",
+        "duration": 30,
+        "price": "2100.00",
+    },
+    {
+        "category": "imaging",
+        "code": "IMG-MR-SHOULDER",
+        "display": "MR Shoulder without contrast (local code)",
+        "modality": "MR",
+        "body_part": "SHOULDER",
+        "duration": 45,
+        "price": "3300.00",
+    },
     {
         "category": "lab",
         "code": "1988-5",
@@ -280,7 +335,7 @@ def create_order(
         encounter_id=encounter_id,
         category=category,
         code=code,
-        code_system="LOINC" if not code.startswith("PT-") else "LOCAL",
+        code_system="LOCAL" if code.startswith(("PT-", "IMG-")) else "LOINC",
         display=item["display"],
         priority=prio,
         status=OrderStatus.requested,
@@ -407,9 +462,15 @@ def link_scan_by_accession(
     if (
         order is None
         or order.patient_id != scan.patient_id
-        or order.status in (OrderStatus.cancelled, OrderStatus.reported)
+        or order.status is OrderStatus.cancelled
     ):
         return None
+    if order.status is OrderStatus.reported:
+        # Images that arrive after the report still belong to the order.
+        if order.scan_id is not None:
+            return None
+        order.scan_id = scan.scan_id
+        return order
     order.scan_id = scan.scan_id
     if order.status is not OrderStatus.completed:
         record_status(
@@ -564,6 +625,9 @@ def save_report(
             author_id=staff.staff_id,
             findings=findings,
             impression=impression,
+            # Set here, not only by the server default: a report signed on its
+            # first save must become "final", not "amended".
+            status=ReportStatus.preliminary,
         )
         session.add(report)
     elif report.status is not ReportStatus.preliminary and not sign:

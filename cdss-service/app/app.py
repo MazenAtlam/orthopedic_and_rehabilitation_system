@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import logging
 import re
+import sys
 import time
 import traceback
 import uuid
@@ -18,7 +19,7 @@ from werkzeug.exceptions import HTTPException
 
 from app.auth import SERVICE_KEY_HEADER, is_valid_service_key
 from app.config import Settings, load_model_config
-from app.detector import Detector, build_detector
+from app.detector import Detector, FuzzyDetector
 from app.errors import ServiceError, Unauthorized
 from app.orthanc_client import OrthancClient
 from app.overlay import check_overlay_dir_writable
@@ -40,7 +41,7 @@ def create_app(
     model_cfg = load_model_config(settings.model_config_path)
     check_overlay_dir_writable(settings.overlay_dir)
     if detector is None:
-        detector = build_detector(settings, model_cfg)
+        detector = FuzzyDetector(model_cfg)
     if orthanc is None:
         orthanc = OrthancClient(
             settings.orthanc_url,
@@ -49,8 +50,6 @@ def create_app(
             settings.request_timeout,
             settings.max_dicom_bytes,
         )
-    if detector.backend == "stub":
-        log.warning("detector_backend=stub: results are FAKE, development use only")
     log.info(
         "startup model_version=%s backend=%s threshold=%s",
         detector.model_version,
@@ -133,6 +132,7 @@ def _configure_logging(level: str) -> None:
         logging.basicConfig(
             level=level,
             format="%(asctime)s %(levelname)s %(name)s %(message)s",
+            stream=sys.stdout,
         )
     log.setLevel(level)
     logging.getLogger("werkzeug").setLevel(logging.WARNING)

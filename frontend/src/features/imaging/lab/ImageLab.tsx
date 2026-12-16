@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useMemo, useRef, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   AlertCircle,
@@ -25,6 +25,7 @@ import {
   type Point,
   type Volume,
 } from './imageMath';
+import { captureCanvases } from '../captureCanvases';
 import { SliceCanvas } from './SliceCanvas';
 import { INITIAL_VIEW, type Measurement, type Tool, type ViewState } from './measurements';
 import { useVolume } from './useVolume';
@@ -201,6 +202,24 @@ const LabWorkspace: React.FC<{
     mutationFn: ({ id, note }: { id: number; note: string }) =>
       imagingApi.updateAnnotation(id, note || null),
     onSuccess: invalidate,
+  });
+
+  const captureRef = useRef<HTMLDivElement>(null);
+  const [keyTitle, setKeyTitle] = useState('');
+  const keyImageMutation = useMutation({
+    mutationFn: () => {
+      const image = captureCanvases(captureRef.current);
+      if (!image) throw new Error('Nothing to capture: open the 2D, MPR or filter view.');
+      return imagingApi.saveKeyImage(scan.scan_id, {
+        image,
+        title: keyTitle.trim() || undefined,
+        note: noteDraft.trim() || null,
+      });
+    },
+    onSuccess: () => {
+      setKeyTitle('');
+      queryClient.invalidateQueries({ queryKey: ['key-images', scan.scan_id] });
+    },
   });
 
   const viewFor = (key: string) => views[key] ?? INITIAL_VIEW;
@@ -452,66 +471,103 @@ const LabWorkspace: React.FC<{
         </div>
       )}
 
-      {layout === 'single' && (
-        <div className="space-y-2">
-          {canvasFor(meta.is_volume ? plane : 'axial', {
-            height: compact ? 'h-[340px]' : 'h-[440px]',
-          })}
-          {sliceSlider(meta.is_volume ? plane : 'axial')}
-        </div>
-      )}
+      <div ref={captureRef}>
+        {layout === 'single' && (
+          <div className="space-y-2">
+            {canvasFor(meta.is_volume ? plane : 'axial', {
+              height: compact ? 'h-[340px]' : 'h-[440px]',
+            })}
+            {sliceSlider(meta.is_volume ? plane : 'axial')}
+          </div>
+        )}
 
-      {layout === 'mpr' && (
-        <div className="space-y-2">
-          <div className="grid md:grid-cols-3 gap-2">
+        {layout === 'mpr' && (
+          <div className="space-y-2">
+            <div className="grid md:grid-cols-3 gap-2">
+              {(['axial', 'coronal', 'sagittal'] as Plane[]).map((p) => (
+                <div key={p}>{canvasFor(p, { height: 'h-[260px]' })}</div>
+              ))}
+            </div>
             {(['axial', 'coronal', 'sagittal'] as Plane[]).map((p) => (
-              <div key={p}>{canvasFor(p, { height: 'h-[260px]' })}</div>
+              <React.Fragment key={p}>{sliceSlider(p)}</React.Fragment>
             ))}
+            <p className="text-[11px] text-slate-400">
+              With the Pan / pick tool, click a point in any plane to move the other two planes
+              there.
+            </p>
           </div>
-          {(['axial', 'coronal', 'sagittal'] as Plane[]).map((p) => (
-            <React.Fragment key={p}>{sliceSlider(p)}</React.Fragment>
-          ))}
-          <p className="text-[11px] text-slate-400">
-            With the Pan / pick tool, click a point in any plane to move the other two planes there.
-          </p>
-        </div>
-      )}
+        )}
 
-      {layout === 'filters' && (
-        <div className="space-y-2">
-          <div className="flex flex-wrap items-center gap-2 text-[11px]">
-            <span className="text-slate-300">Processed view:</span>
-            {FILTERS.filter((f) => f.id !== 'none').map((f) => (
-              <button
-                key={f.id}
-                type="button"
-                aria-pressed={filter === f.id}
-                onClick={() => setFilter(f.id)}
-                className={btn(filter === f.id)}
-              >
-                {f.label}
-              </button>
-            ))}
+        {layout === 'filters' && (
+          <div className="space-y-2">
+            <div className="flex flex-wrap items-center gap-2 text-[11px]">
+              <span className="text-slate-300">Processed view:</span>
+              {FILTERS.filter((f) => f.id !== 'none').map((f) => (
+                <button
+                  key={f.id}
+                  type="button"
+                  aria-pressed={filter === f.id}
+                  onClick={() => setFilter(f.id)}
+                  className={btn(filter === f.id)}
+                >
+                  {f.label}
+                </button>
+              ))}
+            </div>
+            <div className="grid md:grid-cols-2 gap-2">
+              {canvasFor(meta.is_volume ? plane : 'axial', {
+                filterOverride: 'none',
+                label: 'Original',
+                height: 'h-[340px]',
+                key: 'orig',
+              })}
+              {canvasFor(meta.is_volume ? plane : 'axial', {
+                filterOverride: filter === 'none' ? 'sharpen' : filter,
+                label: FILTERS.find((f) => f.id === (filter === 'none' ? 'sharpen' : filter))
+                  ?.label,
+                height: 'h-[340px]',
+                key: 'proc',
+              })}
+            </div>
+            {sliceSlider(meta.is_volume ? plane : 'axial')}
+            <p className="text-[11px] text-slate-400">
+              Filters change only the display. The stored study and the AI analysis always use the
+              original image.
+            </p>
           </div>
-          <div className="grid md:grid-cols-2 gap-2">
-            {canvasFor(meta.is_volume ? plane : 'axial', {
-              filterOverride: 'none',
-              label: 'Original',
-              height: 'h-[340px]',
-              key: 'orig',
-            })}
-            {canvasFor(meta.is_volume ? plane : 'axial', {
-              filterOverride: filter === 'none' ? 'sharpen' : filter,
-              label: FILTERS.find((f) => f.id === (filter === 'none' ? 'sharpen' : filter))?.label,
-              height: 'h-[340px]',
-              key: 'proc',
-            })}
-          </div>
-          {sliceSlider(meta.is_volume ? plane : 'axial')}
-          <p className="text-[11px] text-slate-400">
-            Filters change only the display. The stored study and the AI analysis always use the
-            original image.
-          </p>
+        )}
+      </div>
+
+      {canAnnotate && (layout === 'single' || layout === 'mpr' || layout === 'filters') && (
+        <div
+          className="flex flex-wrap items-center gap-1.5 bg-slate-900 border border-slate-700 rounded-lg p-2"
+          data-testid="save-key-image"
+        >
+          <input
+            aria-label="Annotated image title"
+            placeholder="Title for the record (optional)"
+            value={keyTitle}
+            maxLength={150}
+            onChange={(e) => setKeyTitle(e.target.value)}
+            className="flex-1 min-w-[10rem] bg-slate-800 border border-slate-600 rounded px-2 py-1 text-[11px]"
+          />
+          <button
+            type="button"
+            disabled={keyImageMutation.isPending}
+            onClick={() => keyImageMutation.mutate()}
+            className="flex items-center gap-1 bg-cyan-600 hover:bg-cyan-700 disabled:opacity-60 text-white px-2.5 py-1 rounded text-[11px] font-medium"
+          >
+            <Save className="w-3.5 h-3.5" />
+            {keyImageMutation.isPending ? 'Saving…' : 'Save annotated image to record'}
+          </button>
+          {keyImageMutation.isSuccess && (
+            <span className="text-[11px] text-emerald-400">Saved to the patient record.</span>
+          )}
+          {keyImageMutation.isError && (
+            <span role="alert" className="text-[11px] text-rose-400">
+              {extractApiError(keyImageMutation.error, 'The image could not be saved.')}
+            </span>
+          )}
         </div>
       )}
 

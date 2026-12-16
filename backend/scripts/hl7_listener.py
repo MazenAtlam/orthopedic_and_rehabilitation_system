@@ -15,6 +15,8 @@ from __future__ import annotations
 import argparse
 import time
 
+from sqlalchemy.exc import OperationalError
+
 from app import create_app
 from app.extensions import db
 from app.hl7 import outbox
@@ -47,6 +49,7 @@ def main() -> None:
             f"{app.config.get('HL7_GATEWAY_HOST') or 'not set'}"
         )
     )
+    waiting = False
     try:
         while True:
             with app.app_context():
@@ -54,12 +57,24 @@ def main() -> None:
                     sent = outbox.dispatch_pending(db.session, limit=50)
                     if sent:
                         print(f"Delivered/retried {sent} queued message(s)")
+                    if waiting:
+                        print("Database is back; outbox retries resumed.")
+                    waiting = False
+                except OperationalError:
+                    # The database is starting or restarting: try again later.
+                    if not waiting:
+                        print("Waiting for the database; outbox retries paused.")
+                    waiting = True
                 finally:
                     db.session.remove()
-            time.sleep(args.interval)
+            time.sleep(5 if waiting else args.interval)
     except KeyboardInterrupt:
         server.stop()
+        print("HL7 listener stopped.")
 
 
 if __name__ == "__main__":
-    main()
+    try:
+        main()
+    except KeyboardInterrupt:  # stopped while starting
+        pass

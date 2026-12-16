@@ -1,4 +1,5 @@
 import React, { useState } from 'react';
+import { useAuthStore } from '../../store/authStore';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Plus, CreditCard, CheckCircle, AlertCircle, Tag } from 'lucide-react';
 import { extractApiError } from '../../api/client';
@@ -13,6 +14,7 @@ function defaultDueDate(): string {
 
 export const BillingPage: React.FC = () => {
   const { isAdmin, isStaff, isPatient } = usePermissions();
+  const me = useAuthStore((s) => s.user);
   const queryClient = useQueryClient();
 
   // Invoice creation form
@@ -121,6 +123,8 @@ export const BillingPage: React.FC = () => {
 
   const invoices = invoicesQuery.data ?? [];
   const patientMap = new Map((patientsQuery.data ?? []).map((p) => [p.patient_id, p.full_name]));
+  // A patient cannot list patients, so show their own name on their invoices.
+  if (me?.patient_id && me.full_name) patientMap.set(me.patient_id, me.full_name);
 
   return (
     <div className="space-y-6">
