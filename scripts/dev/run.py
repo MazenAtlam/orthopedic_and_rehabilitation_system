@@ -194,6 +194,26 @@ def ensure_db(env: dict[str, str], wait: float = 60.0) -> bool:
     return False
 
 
+def wait_for_backend(timeout: float = 30.0) -> bool:
+    """PyCharm starts Flask and Vite together. Let Flask bind before browsers reconnect."""
+    deadline = time.monotonic() + timeout
+    print("Waiting for Backend API (5000)...", flush=True)
+    while time.monotonic() < deadline:
+        try:
+            with urllib.request.urlopen(
+                "http://127.0.0.1:5000/api/v1/health", timeout=1
+            ) as response:
+                if response.status == 200:
+                    return True
+        except OSError:
+            pass
+        time.sleep(0.25)
+    print(
+        "Backend API is unavailable. Check the Backend API (5000) run tab.", flush=True
+    )
+    return False
+
+
 def vite(app_dir: Path, env: dict[str, str]) -> int:
     """Run Vite with node directly (not npm.cmd), so stopping it does not
     ask "Terminate batch job (Y/N)?" and exits cleanly."""
@@ -202,6 +222,9 @@ def vite(app_dir: Path, env: dict[str, str]) -> int:
     if not node or not script.exists():
         print(f"Run `npm install` in {app_dir.name}/ first (and install Node.js).")
         return 1
+    if app_dir.name == "frontend" and not env.get("VITE_DEV_BACKEND"):
+        if not wait_for_backend():
+            return 1
     return run([node, script], app_dir, env)
 
 
