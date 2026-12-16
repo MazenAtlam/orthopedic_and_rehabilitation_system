@@ -487,6 +487,9 @@ def order_detail(order: ClinicalOrder, *, for_patient: bool) -> dict[str, Any]:
         .order_by(Observation.observed_at)
     )
     patient = db.session.get(Patient, order.patient_id)
+    result_rows = [row(r) for r in results]
+    if for_patient:
+        result_rows = [r for r in result_rows if r["status"] != "preliminary"]
     out = row(order) | {
         "patient_name": patient.full_name if patient else None,
         "mrn": patient.mrn if patient else None,
@@ -498,7 +501,7 @@ def order_detail(order: ClinicalOrder, *, for_patient: bool) -> dict[str, Any]:
             names.get(order.technologist_id) if order.technologist_id else None
         ),
         "history": [row(h) for h in history],
-        "results": [row(r) for r in results],
+        "results": result_rows,
         "report": None,
     }
     if report is not None and (
@@ -508,8 +511,6 @@ def order_detail(order: ClinicalOrder, *, for_patient: bool) -> dict[str, Any]:
             "author_name": names.get(report.author_id),
             "signed_by_name": names.get(report.signed_by) if report.signed_by else None,
         }
-    if for_patient:
-        out["results"] = [r for r in out["results"] if r["status"] != "preliminary"]
     return out
 
 
