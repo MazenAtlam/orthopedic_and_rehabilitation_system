@@ -18,6 +18,7 @@ from app.auth import (
 )
 from app.errors import ApiError, FieldError
 from app.extensions import db
+from app.hl7 import events as hl7_events
 from app.models import (
     Appointment,
     AppointmentStatus,
@@ -36,7 +37,14 @@ from app.schemas import (
     pagination,
     require_object,
 )
-from app.services import appointments_overlap, iso_utc, times_overlap, utc
+from app.services import (
+    appointments_overlap,
+    is_past_day,
+    is_past_instant,
+    iso_utc,
+    times_overlap,
+    utc,
+)
 
 appointments_bp = Blueprint("appointments", __name__, url_prefix="/appointments")
 appointments_bp.before_request(load_actor)
@@ -101,6 +109,22 @@ def _parse_window(
     if start is not None and end is not None and end <= start:
         errors.append(
             FieldError("end_time", "Must be after start_time.", "out_of_range")
+        )
+    if start is not None and "start_time" in payload and is_past_day(start):
+        errors.append(
+            FieldError(
+                "start_time",
+                "Appointments cannot be booked on a past date.",
+                "out_of_range",
+            )
+        )
+    elif start is not None and "start_time" in payload and is_past_instant(start):
+        errors.append(
+            FieldError(
+                "start_time",
+                "This time has already passed. Choose a later slot.",
+                "out_of_range",
+            )
         )
     return start, end
 
@@ -265,6 +289,7 @@ def create_appointment() -> tuple[Response, int]:
     db.session.add(appointment)
     db.session.flush()
     write_audit("appointment_created", f"appointment:{appointment.appointment_id}")
+    hl7_events.appointment_event(db.session(), "S12", appointment)
     response = jsonify(_serialize(appointment))
     try:
         db.session.commit()
@@ -355,6 +380,13 @@ def update_appointment(appointment_id: int) -> Response:
     else:
         action = "appointment_updated"
     write_audit(action, f"appointment:{appointment_id}")
+    if (
+        status is AppointmentStatus.cancelled
+        and previous_status is not AppointmentStatus.cancelled
+    ):
+        hl7_events.appointment_event(db.session(), "S15", appointment)
+    elif rescheduled:
+        hl7_events.appointment_event(db.session(), "S13", appointment)
 
     response = jsonify(_serialize(appointment))
     try:
@@ -383,6 +415,7 @@ def cancel_appointment(appointment_id: int) -> Response:
 
     appointment.status = AppointmentStatus.cancelled
     write_audit("appointment_cancelled", f"appointment:{appointment_id}")
+    hl7_events.appointment_event(db.session(), "S15", appointment)
     response = jsonify(_serialize(appointment))
     db.session.commit()
     return response

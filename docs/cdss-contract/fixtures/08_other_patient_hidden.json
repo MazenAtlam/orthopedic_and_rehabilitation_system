@@ -1,0 +1,12 @@
+{
+  "request": "GET /api/v1/scans/2/cdss-result",
+  "as": "other patient",
+  "status": 404,
+  "note": "Another patient's scan: always 404.",
+  "body": {
+    "error": {
+      "code": "not_found",
+      "message": "Result not found."
+    }
+  }
+}

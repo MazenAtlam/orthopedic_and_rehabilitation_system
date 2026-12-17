@@ -2,37 +2,47 @@
 
 from __future__ import annotations
 
-from datetime import date
+from datetime import date, datetime, timezone
 from typing import cast
 from urllib.parse import urlsplit
 
 from flask import Blueprint, Response, current_app, jsonify, request
 from flask_jwt_extended import (
+    get_jwt,
     get_jwt_identity,
     set_refresh_cookies,
     unset_refresh_cookies,
     verify_jwt_in_request,
 )
-from sqlalchemy import select
+from sqlalchemy import null, select
 from sqlalchemy.exc import IntegrityError
 
 from app.auth import (
     claims_for,
     issue_access_token,
     issue_tokens,
+    password_version_matches,
     revoke_current_refresh_token,
     write_audit,
 )
 from app.api.v1.serializers import serialize_user
 from app.errors import ApiError, FieldError
 from app.extensions import bcrypt, db, login_tracker, revoke_current_token
-from app.models import Gender, Patient, User, UserRole
+from app.hl7 import events as hl7_events
+from app.models import Gender, Patient, TokenPurpose, User, UserRole
+from app.services.account_tokens import (
+    redeem_token,
+    send_password_reset_email,
+    send_verification_email,
+)
+from app.services.mail import recent_messages
 from app.schemas import (
     ValidationError,
     as_choice,
     as_date,
     as_email,
     as_password,
+    as_person_name,
     as_phone,
     as_text,
     collect,
@@ -136,10 +146,8 @@ def register() -> tuple[Response, int]:
     errors: list[FieldError] = []
     full_name = collect(
         errors,
-        lambda: as_text(
-            payload.get("full_name", payload.get("name")),
-            "full_name",
-            max_length=150,
+        lambda: as_person_name(
+            payload.get("full_name", payload.get("name")), "full_name"
         ),
     )
     email = collect(errors, lambda: as_email(payload.get("email")))
@@ -173,6 +181,8 @@ def register() -> tuple[Response, int]:
         email=valid_email,
         password_hash=bcrypt.generate(valid_password),
         role=UserRole.patient,
+        # null() forces NULL past the column's "verified on creation" default.
+        email_verified_at=null(),
     )
     patient = Patient(
         user=user,
@@ -184,6 +194,10 @@ def register() -> tuple[Response, int]:
     db.session.add_all([user, patient])
     db.session.flush()
     write_audit("register", "user", user_id=user.user_id)
+    hl7_events.patient_registered(db.session(), patient)
+    verification_required = bool(current_app.config["EMAIL_VERIFICATION_REQUIRED"])
+    if verification_required:
+        send_verification_email(user)
 
     response = jsonify(
         {
@@ -192,6 +206,7 @@ def register() -> tuple[Response, int]:
             "email": user.email,
             "role": user.role.value,
             "user": serialize_user(user),
+            "verification_required": verification_required,
         }
     )
     try:
@@ -233,6 +248,18 @@ def login() -> tuple[Response, int]:
         raise ApiError(401, "login", "Invalid email or password.")
 
     active_user = cast(User, user)
+    if (
+        active_user.email_verified_at is None
+        and current_app.config["EMAIL_VERIFICATION_REQUIRED"]
+    ):
+        login_tracker.reset(key)
+        db.session.commit()
+        raise ApiError(
+            403,
+            "email_not_verified",
+            "Verify your email before signing in. Use the link we emailed you, "
+            "or request a new one.",
+        )
     if bcrypt.needs_rehash(active_user.password_hash):
         active_user.password_hash = bcrypt.generate(password)
     login_tracker.reset(key)
@@ -251,12 +278,172 @@ def login() -> tuple[Response, int]:
     return response, 200
 
 
+def _generic_email_request(kind: str) -> str | None:
+    """Validate ``{"email"}`` and apply a per-IP limit to email-sending requests."""
+    payload = require_object(request.get_json(silent=True))
+    email = as_email(payload.get("email"))
+    ip_key = f"{kind}|{request.remote_addr or ''}"
+    if login_tracker.is_locked(ip_key):
+        raise _lock_error(ip_key)
+    # Every request counts, so the endpoint cannot be used to flood a mailbox.
+    login_tracker.record_failure(ip_key)
+    return email
+
+
+@auth_bp.post("/forgot-password")
+def forgot_password() -> tuple[Response, int]:
+    """Email a single-use reset link. The answer never reveals whether the
+    address has an account."""
+    email = _generic_email_request("forgot")
+    user = db.session.scalar(
+        select(User).where(User.email == email, User.is_active.is_(True))
+    )
+    if user is not None:
+        send_password_reset_email(user)
+        write_audit("password_reset_requested", "auth", user_id=user.user_id)
+    db.session.commit()
+    return (
+        jsonify(
+            {
+                "message": "If an active account uses this email, a password-reset "
+                "link has been sent. Check your inbox."
+            }
+        ),
+        200,
+    )
+
+
+@auth_bp.post("/reset-password")
+def reset_password() -> tuple[Response, int]:
+    """Set a new password using the token from the emailed reset link."""
+    payload = require_object(request.get_json(silent=True))
+    errors: list[FieldError] = []
+    new_password = collect(
+        errors, lambda: as_password(payload.get("new_password"), "new_password")
+    )
+    confirm_password = payload.get("confirm_password")
+    if not isinstance(confirm_password, str) or not confirm_password:
+        errors.append(
+            FieldError("confirm_password", "This field is required.", "required")
+        )
+    elif new_password is not None and confirm_password != new_password:
+        errors.append(
+            FieldError("confirm_password", "Passwords do not match.", "mismatch")
+        )
+    if errors:
+        raise ValidationError(errors)
+    valid_password = cast(str, new_password)
+
+    ip_key = f"reset|{request.remote_addr or ''}"
+    if login_tracker.is_locked(ip_key):
+        raise _lock_error(ip_key)
+    try:
+        user = redeem_token(payload.get("token"), TokenPurpose.reset_password)
+    except ApiError:
+        login_tracker.record_failure(ip_key)
+        if login_tracker.is_locked(ip_key):
+            raise _lock_error(ip_key)
+        raise
+
+    # A new hash changes the password version in every token, so all existing
+    # sessions (other browsers, refresh cookies, viewer cookies) end now and
+    # only the new password can sign in. Opening the emailed link also proves
+    # the address, so the account counts as verified.
+    user.password_hash = bcrypt.generate(valid_password)
+    if user.email_verified_at is None:
+        user.email_verified_at = datetime.now(timezone.utc)
+    login_tracker.reset(_attempt_key(user.email))
+    write_audit("password_reset", "auth", user_id=user.user_id)
+    db.session.commit()
+    response = jsonify(
+        {
+            "message": "Password has been reset. All existing sessions were "
+            "signed out; sign in with the new password."
+        }
+    )
+    unset_refresh_cookies(response)
+    return response, 200
+
+
+@auth_bp.post("/verify-email")
+def verify_email() -> tuple[Response, int]:
+    """Mark the account's email as verified using the emailed link token."""
+    payload = require_object(request.get_json(silent=True))
+    ip_key = f"verify|{request.remote_addr or ''}"
+    if login_tracker.is_locked(ip_key):
+        raise _lock_error(ip_key)
+    try:
+        user = redeem_token(payload.get("token"), TokenPurpose.verify_email)
+    except ApiError:
+        login_tracker.record_failure(ip_key)
+        raise
+    if user.email_verified_at is None:
+        user.email_verified_at = datetime.now(timezone.utc)
+    write_audit("email_verified", "auth", user_id=user.user_id)
+    db.session.commit()
+    return (
+        jsonify(
+            {"message": "Email verified. You can sign in now.", "email": user.email}
+        ),
+        200,
+    )
+
+
+@auth_bp.post("/resend-verification")
+def resend_verification() -> tuple[Response, int]:
+    """Send a fresh verification link to an unverified account (generic reply)."""
+    email = _generic_email_request("resend")
+    user = db.session.scalar(
+        select(User).where(User.email == email, User.is_active.is_(True))
+    )
+    if user is not None and user.email_verified_at is None:
+        send_verification_email(user)
+    db.session.commit()
+    return (
+        jsonify(
+            {
+                "message": "If this email belongs to an unverified account, a new "
+                "verification link has been sent."
+            }
+        ),
+        200,
+    )
+
+
+@auth_bp.get("/dev-mailbox")
+def dev_mailbox() -> tuple[Response, int]:
+    """Development-only view of recently sent emails (no SMTP needed).
+
+    Available only in demo/testing mode and never in production.
+    """
+    config = current_app.config
+    if config.get("APP_ENV") == "production" or not (
+        config.get("DEMO_MODE") or config.get("TESTING")
+    ):
+        raise ApiError(404, "not_found", "Not found.")
+    return jsonify({"messages": recent_messages()}), 200
+
+
 @auth_bp.post("/refresh")
 def refresh() -> tuple[Response, int]:
     """Issue a new access token from the refresh cookie."""
     _verify_refresh_origin()
     verify_jwt_in_request(refresh=True, locations=["cookies"])
     user = _active_user_from_identity(get_jwt_identity())
+    if not password_version_matches(get_jwt(), user.password_hash):
+        # The password was changed or reset after this refresh token was issued.
+        revoke_current_refresh_token()
+        db.session.commit()
+        response = jsonify(
+            {
+                "error": {
+                    "code": "login",
+                    "message": "Your session has ended. Please sign in again.",
+                }
+            }
+        )
+        unset_refresh_cookies(response)
+        return response, 401
     access_token = issue_access_token(str(user.user_id), claims_for(user))
     write_audit("token_refreshed", "auth", user_id=user.user_id)
 

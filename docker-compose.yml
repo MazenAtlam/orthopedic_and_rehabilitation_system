@@ -36,16 +36,28 @@ services:
     env_file: .env
     environment:
       DATABASE_URL: postgresql+psycopg2://${POSTGRES_USER}:${POSTGRES_PASSWORD}@db:5432/${POSTGRES_DB}
+      CDSS_URL: ${CDSS_URL:-http://cdss-service:5001}
+      CDSS_TIMEOUT: ${CDSS_TIMEOUT:-60}
+      CDSS_SERVICE_KEY: ${CDSS_SERVICE_KEY:-}
+      CDSS_OVERLAY_DIR: ${CDSS_OVERLAY_DIR:-/data/cdss/overlays}
+      ORTHANC_URL: ${ORTHANC_URL:-http://orthanc:8042}
+      ORTHANC_USER: ${ORTHANC_USER:-orthanc}
+      ORTHANC_PASSWORD: ${ORTHANC_PASSWORD:-orthanc}
     # Development server with auto-reload. Remove this line to use gunicorn (Dockerfile default).
     command: ["flask", "--app", "wsgi", "run", "--debug", "--host", "0.0.0.0", "--port", "5000"]
     volumes:
       - ./backend:/app
       - ./database/seed:/database_seed
+      - cdss_overlays:/data/cdss/overlays:ro
     ports:
       - "5000:5000"
+    networks: [default, imaging_internal]
     depends_on:
       db:
         condition: service_healthy
+      cdss-service:
+        condition: service_healthy
+        required: false   # Phase 2 stack (no imaging profile) still starts
     healthcheck:
       test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:5000/api/v1/health')"]
       interval: 10s
@@ -98,7 +110,12 @@ services:
     image: nginx:1.27-alpine
     restart: unless-stopped
     volumes:
-      - ./nginx/default.conf:/etc/nginx/conf.d/default.conf:ro
+      # The template is rendered to /etc/nginx/conf.d/default.conf at start-up.
+      - ./nginx/default.conf.template:/etc/nginx/templates/default.conf.template:ro
+    environment:
+      # base64 of "ORTHANC_USER:ORTHANC_PASSWORD"; Nginx sends it to Orthanc for
+      # OHIF/DICOMweb requests that passed the viewer-cookie check (F21).
+      ORTHANC_BASIC_AUTH: ${ORTHANC_BASIC_AUTH:-b3J0aGFuYzpvcnRoYW5j}
     ports:
       - "80:80"
     depends_on:
@@ -113,37 +130,72 @@ services:
       retries: 10
 
   # ======================= Phase 3 only (profile "imaging") =================
-  # Placeholders. Ahmed (Orthanc/OHIF) and Mazen (CDSS) finish the settings in Phase 3.
+  #   docker compose --profile imaging up -d --build
+  # Orthanc (PACS + DICOMweb + OHIF plugin) is not published to the host:
+  # browsers reach OHIF and DICOMweb only through Nginx, which checks a
+  # short-lived viewer cookie issued by the backend for each study (F21).
   orthanc:
     profiles: ["imaging"]
-    image: orthancteam/orthanc:latest   # TODO Phase 3: pin an exact version
+    image: orthancteam/orthanc:26.8.2
     restart: unless-stopped
     environment:
-      ORTHANC__NAME: "HCIS Orthanc"
-      ORTHANC__AUTHENTICATION_ENABLED: "true"
       ORTHANC__REGISTERED_USERS: '{"${ORTHANC_USER:-orthanc}": "${ORTHANC_PASSWORD:-orthanc}"}'
       DICOM_WEB_PLUGIN_ENABLED: "true"
+      OHIF_PLUGIN_ENABLED: "true"
+      VERBOSE_STARTUP: "true"
     volumes:
       - orthanc_data:/var/lib/orthanc/db
+      - ./imaging/orthanc/orthanc.json:/etc/orthanc/hcis.json:ro
     ports:
-      - "8042:8042"   # HTTP / DICOMweb
-      - "4242:4242"   # DICOM protocol
+      - "4242:4242"   # DICOM protocol (C-STORE from imaging devices)
+    # default: Nginx (viewer gateway) and the backend (uploads).
+    # imaging_internal: the CDSS service, which has no other network.
+    networks: [default, imaging_internal]
 
+  # CDSS fracture detection (F23, Mazen). Internal network only: no "ports",
+  # not routed through Nginx, no internet access. Only the backend calls it.
   cdss-service:
     profiles: ["imaging"]
     build:
       context: ./cdss-service
     restart: unless-stopped
-    env_file: .env
+    # Only the variables this service needs (no env_file: keeps DB and JWT
+    # secrets out of this container).
+    environment:
+      CDSS_SERVICE_KEY: ${CDSS_SERVICE_KEY:-}   # empty -> service refuses to start
+      ORTHANC_URL: ${ORTHANC_URL:-http://orthanc:8042}
+      ORTHANC_USERNAME: ${ORTHANC_USER:-orthanc}
+      ORTHANC_PASSWORD: ${ORTHANC_PASSWORD:-orthanc}
+      CDSS_MODEL_CONFIG: ${CDSS_MODEL_CONFIG:-/app/models/config.json}
+      CDSS_OVERLAY_DIR: ${CDSS_OVERLAY_DIR:-/data/cdss/overlays}
+      CDSS_REQUEST_TIMEOUT: ${CDSS_REQUEST_TIMEOUT:-30}
+      CDSS_MAX_DICOM_MB: ${CDSS_MAX_DICOM_MB:-100}
+      CDSS_LOG_LEVEL: ${CDSS_LOG_LEVEL:-INFO}
+      DEMO_DIR: /app/demo
     volumes:
-      - ./cdss-service:/app
-    ports:
-      - "8000:8000"
+      - ./cdss-service/models:/app/models:ro   # rules settings
+      - ./cdss-service/demo:/app/demo:ro       # test DICOMs for scripts/smoke_test.py (dev only)
+      - cdss_overlays:/data/cdss/overlays      # read-only in the backend
+    networks: [imaging_internal]
     depends_on:
       - orthanc
+    healthcheck:
+      test: ["CMD", "python", "-m", "app.healthcheck"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 90s
+
+networks:
+  default: {}
+  # No internet, no published ports. cdss-service lives only here; backend and
+  # orthanc join it so they can reach each other by name.
+  imaging_internal:
+    internal: true
 
 volumes:
   pgdata:
   orthanc_data:
+  cdss_overlays:
   frontend_node_modules:
   emr_node_modules:

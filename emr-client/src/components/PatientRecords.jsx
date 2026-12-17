@@ -136,8 +136,29 @@ function Empty({ children }) {
   return <p className="context">{children}</p>;
 }
 
-function formatTime(value) {
-  return value ? `${value.slice(0, 10)} ${value.slice(11, 16)} UTC` : '—';
+// The API stores every timestamp in UTC. Instants are shown in the browser's
+// own time zone (detected automatically) with the zone's name; calendar dates
+// ("YYYY-MM-DD") have no time zone and are shown as they are.
+export function formatTime(value, timeZone = Intl.DateTimeFormat().resolvedOptions().timeZone) {
+  if (!value) return '—';
+  if (/^\d{4}-\d{2}-\d{2}$/.test(value)) return value;
+  const instant = new Date(value);
+  if (Number.isNaN(instant.getTime())) return value;
+  const parts = Object.fromEntries(
+    new Intl.DateTimeFormat('en-GB', {
+      timeZone,
+      year: 'numeric',
+      month: '2-digit',
+      day: '2-digit',
+      hour: '2-digit',
+      minute: '2-digit',
+      hourCycle: 'h23',
+      timeZoneName: 'short',
+    })
+      .formatToParts(instant)
+      .map((part) => [part.type, part.value]),
+  );
+  return `${parts.year}-${parts.month}-${parts.day} ${parts.hour}:${parts.minute} ${parts.timeZoneName}`;
 }
 
 function Appointments({ records }) {
@@ -167,7 +188,7 @@ function History({ records, diagnoses }) {
         const diagnosis = index.get(`Encounter/${item.id}`);
         return (
           <tr key={item.id}>
-            <td>{item.period?.start ?? '—'}</td>
+            <td>{formatTime(item.period?.start)}</td>
             <td>{item.reasonCode?.[0]?.text ?? '—'}</td>
             <td>{diagnosis?.code?.text ?? '—'}</td>
             <td>{diagnosis?.code?.coding?.[0]?.code ?? '—'}</td>
@@ -216,7 +237,7 @@ function Rehab({ plans, sessions, observations }) {
             <tr key={plan.id}>
               <td>{plan.title}</td>
               <td>{plan.description ?? '—'}</td>
-              <td>{plan.period?.start ?? '—'}</td>
+              <td>{formatTime(plan.period?.start)}</td>
               <td>
                 <Status value={plan.status} />
               </td>
@@ -231,7 +252,7 @@ function Rehab({ plans, sessions, observations }) {
         <Table headers={['Session date', 'Notes', 'Measurements']}>
           {sessions.map((item) => (
             <tr key={item.id}>
-              <td>{item.performedDateTime ?? '—'}</td>
+              <td>{formatTime(item.performedDateTime)}</td>
               <td>{item.note?.map((note) => note.text).join(' · ') ?? '—'}</td>
               <td>{measurements.get(`Procedure/${item.id}`)?.join(' · ') ?? '—'}</td>
             </tr>

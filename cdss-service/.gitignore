@@ -1,0 +1,12 @@
+.env
+__pycache__/
+.pytest_cache/
+.mypy_cache/
+overlays/*
+!overlays/.gitkeep
+# Generated synthetic demo files stay local; the FracAtlas and Wikimedia
+# Commons demo sets are committed.
+demo/*
+!demo/fracatlas/
+!demo/commons/
+# models/model.pt is tracked with Git LFS (see .gitattributes), not plain Git.

@@ -1,4 +1,5 @@
 import React, { useState } from 'react';
+import { useAuthStore } from '../../store/authStore';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Plus, CreditCard, CheckCircle, AlertCircle, Tag } from 'lucide-react';
 import { extractApiError } from '../../api/client';
@@ -13,6 +14,7 @@ function defaultDueDate(): string {
 
 export const BillingPage: React.FC = () => {
   const { isAdmin, isStaff, isPatient } = usePermissions();
+  const me = useAuthStore((s) => s.user);
   const queryClient = useQueryClient();
 
   // Invoice creation form
@@ -121,6 +123,8 @@ export const BillingPage: React.FC = () => {
 
   const invoices = invoicesQuery.data ?? [];
   const patientMap = new Map((patientsQuery.data ?? []).map((p) => [p.patient_id, p.full_name]));
+  // A patient cannot list patients, so show their own name on their invoices.
+  if (me?.patient_id && me.full_name) patientMap.set(me.patient_id, me.full_name);
 
   return (
     <div className="space-y-6">
@@ -328,8 +332,13 @@ export const BillingPage: React.FC = () => {
           </div>
         ) : (
           invoices.map((inv) => {
+            // Held until the linked diagnosis is coded (the API refuses payment too).
+            const onHold = inv.billing_hold ?? (inv.diagnosis_id != null && !inv.icd10_code);
             const canPay =
-              (isPatient || isAdmin) && inv.status !== 'paid' && inv.status !== 'cancelled';
+              (isPatient || isAdmin) &&
+              inv.status !== 'paid' &&
+              inv.status !== 'cancelled' &&
+              !onHold;
             const balanceDue = toAmount(inv.balance ?? inv.total_amount);
             return (
               <div
@@ -366,6 +375,22 @@ export const BillingPage: React.FC = () => {
                     )}
                     Issued {formatDate(inv.issue_date)} • Due {formatDate(inv.due_date)}
                   </p>
+                  {(onHold || inv.coverage_id) && (
+                    <p className="mt-1 flex flex-wrap gap-1.5 text-[11px]">
+                      {onHold && (
+                        <span className="rounded-full bg-amber-100 px-2 py-0.5 font-medium text-amber-800">
+                          On hold: diagnosis coding pending
+                        </span>
+                      )}
+                      {inv.coverage_id && (
+                        <span className="rounded-full bg-sky-100 px-2 py-0.5 font-medium text-sky-800">
+                          {inv.coverage
+                            ? `${inv.coverage.payer_name} pays ${inv.coverage.coverage_percent}% (${formatCurrency(inv.coverage.insurer_share)}); patient ${formatCurrency(inv.coverage.patient_share)}`
+                            : 'Insured'}
+                        </span>
+                      )}
+                    </p>
+                  )}
                 </div>
 
                 <div className="flex items-center gap-4">

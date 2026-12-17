@@ -1,0 +1,15 @@
+{
+  "threshold": 0.035,
+  "target_used": 0.85,
+  "fallback_used": true,
+  "val_sensitivity": 0.8615384615384616,
+  "val_specificity": 0.673469387755102,
+  "val_counts": {
+    "tp": 56,
+    "fp": 112,
+    "tn": 231,
+    "fn": 9
+  },
+  "val_fractured_images": 65,
+  "val_normal_images": 343
+}

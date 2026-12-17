@@ -15,7 +15,10 @@ MAX_ID = 2_147_483_647
 _EMAIL_PATTERN = re.compile(r"^[A-Za-z0-9._%+\-]+@[A-Za-z0-9.\-]+\.[A-Za-z]{2,63}$")
 _DATE_PATTERN = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 _DATETIME_PATTERN = re.compile(r"^\d{4}-\d{2}-\d{2}[Tt ]\d{2}:\d{2}")
-_PHONE_PATTERN = re.compile(r"^\+?[0-9][0-9\s\-()]{6,19}$")
+PHONE_DIGITS = 11
+_MOBILE_PREFIX = re.compile(r"^01[0125]")
+_NAME_PATTERN = re.compile(r"^[^\W\d_]+(?:[ '.\-]+[^\W\d_]+)*\.?$")
+_CONTACT_PATTERN = re.compile(r"^(?P<name>.+?)\s*[-–:,]\s*(?P<phone>\S+)$")
 MAX_BCRYPT_BYTES = 72
 
 
@@ -276,16 +279,115 @@ def as_query_bool(value: object, field: str, *, required: bool = True) -> bool |
 def as_phone(
     value: object, field: str = "phone", *, required: bool = False
 ) -> str | None:
-    """Validate an optional contact phone number."""
+    """Validate an Egyptian mobile number: exactly 11 digits starting 010/011/012/015.
+
+    Each rule has its own message so the user knows what to fix: characters
+    first, then length, then the operator prefix.
+    """
     phone = as_text(value, field, max_length=20, required=required)
     if phone is None:
         return None
-    if not _PHONE_PATTERN.fullmatch(phone):
-        _invalid(field, "Must contain digits only, with optional separators.", "format")
-    digit_count = sum(character.isdigit() for character in phone)
-    if not 7 <= digit_count <= 15:
-        _invalid(field, "Must contain between 7 and 15 digits.", "format")
+    if not phone.isascii() or not phone.isdigit():
+        _invalid(
+            field,
+            "Must contain digits 0-9 only (no spaces, +, - or other symbols).",
+            "characters",
+        )
+    if len(phone) != PHONE_DIGITS:
+        _invalid(
+            field,
+            f"Must be exactly {PHONE_DIGITS} digits (you entered {len(phone)}).",
+            "length",
+        )
+    if not _MOBILE_PREFIX.match(phone):
+        _invalid(
+            field,
+            "Must be an Egyptian mobile number starting with 010, 011, 012 or 015.",
+            "prefix",
+        )
     return phone
+
+
+def as_person_name(
+    value: object, field: str = "full_name", *, required: bool = True
+) -> str | None:
+    """Validate a person's name: letters, spaces, apostrophes, dots and hyphens."""
+    name = as_text(value, field, max_length=150, required=required)
+    if name is None:
+        return None
+    if len(name) < 3:
+        _invalid(field, "Must contain at least 3 characters.", "length")
+    if not _NAME_PATTERN.fullmatch(name):
+        _invalid(
+            field,
+            (
+                "Must contain letters only (spaces, "
+                "apostrophes, dots and hyphens allowed)."
+            ),
+            "characters",
+        )
+    return " ".join(name.split())
+
+
+def as_national_id(
+    value: object,
+    field: str = "national_id",
+    *,
+    birth_date: date | None = None,
+    required: bool = False,
+) -> str | None:
+    """Validate a 14-digit Egyptian national ID.
+
+    Digit 1 is the century (2 = 1900s, 3 = 2000s) and digits 2-7 encode the
+    holder's birth date as YYMMDD. When a birth date is known it must match.
+    """
+    nid = as_text(value, field, max_length=20, required=required)
+    if nid is None:
+        return None
+    if not nid.isascii() or not nid.isdigit():
+        _invalid(field, "Must contain digits 0-9 only.", "characters")
+    if len(nid) != 14:
+        _invalid(
+            field, f"Must be exactly 14 digits (you entered {len(nid)}).", "length"
+        )
+    century = {"2": 1900, "3": 2000}.get(nid[0])
+    if century is None:
+        _invalid(
+            field, "Must start with 2 (born 1900-1999) or 3 (born 2000+).", "format"
+        )
+    try:
+        encoded = date(century + int(nid[1:3]), int(nid[3:5]), int(nid[5:7]))
+    except ValueError:
+        _invalid(field, "Digits 2-7 must be a real birth date (YYMMDD).", "format")
+    if birth_date is not None and encoded != birth_date:
+        _invalid(
+            field,
+            "The birth date inside the national ID does not match the date of birth.",
+            "mismatch",
+        )
+    return nid
+
+
+def as_emergency_contact(
+    value: object, field: str = "emergency_contact", *, required: bool = False
+) -> str | None:
+    """Validate "Name - 01XXXXXXXXX": a contact name plus an 11-digit mobile."""
+    contact = as_text(value, field, max_length=150, required=required)
+    if contact is None:
+        return None
+    match = _CONTACT_PATTERN.fullmatch(contact)
+    if match is None:
+        _invalid(
+            field,
+            (
+                "Use the format: Name - 01XXXXXXXXX "
+                "(contact name, then an 11-digit mobile)."
+            ),
+            "format",
+        )
+    as_person_name(match.group("name"), field)
+    as_phone(match.group("phone"), field, required=True)
+    return f"{' '.join(match.group('name').split())} - {match.group('phone')}"
 
 
 def like_pattern(value: str) -> str:

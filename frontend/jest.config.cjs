@@ -1,3 +1,7 @@
+// Tests format times in a fixed zone so results match on every machine;
+// the app itself uses the browser's own zone (src/utils/formatters.ts).
+process.env.TZ = 'UTC';
+
 /** @type {import('jest').Config} */
 module.exports = {
   preset: 'ts-jest',

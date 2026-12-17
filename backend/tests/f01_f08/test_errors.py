@@ -47,7 +47,7 @@ def test_409_conflict(client: FlaskClient, seed: SeedData) -> None:
         "password": "Test@12345",
         "birth_date": date(1990, 1, 1).isoformat(),
         "gender": "male",
-        "phone": "+15550000000",
+        "phone": "01250000000",
     }
     assert_error(
         client.post("/api/v1/auth/register", json=payload), 409, "email_exists"

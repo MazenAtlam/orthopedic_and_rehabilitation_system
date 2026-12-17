@@ -1,0 +1,161 @@
+"""Names of the HL7 v2.5 segments and fields this system uses (for the inspector)."""
+
+from __future__ import annotations
+
+SEGMENTS: dict[str, str] = {
+    "MSH": "Message header",
+    "EVN": "Event type",
+    "PID": "Patient identification",
+    "PD1": "Patient additional demographic",
+    "NK1": "Next of kin / associated parties",
+    "PV1": "Patient visit",
+    "AL1": "Patient allergy information",
+    "DG1": "Diagnosis",
+    "ORC": "Common order",
+    "OBR": "Observation request",
+    "OBX": "Observation / result",
+    "NTE": "Notes and comments",
+    "SCH": "Scheduling activity information",
+    "AIS": "Appointment information - service",
+    "AIP": "Appointment information - personnel",
+    "MSA": "Message acknowledgment",
+    "ERR": "Error",
+    "QPD": "Query parameter definition",
+    "RCP": "Response control parameter",
+    "QAK": "Query acknowledgment",
+    "ZRH": "Rehabilitation details (site-defined Z-segment)",
+}
+
+FIELDS: dict[str, dict[int, str]] = {
+    "MSH": {
+        1: "Field separator",
+        2: "Encoding characters",
+        3: "Sending application",
+        4: "Sending facility",
+        5: "Receiving application",
+        6: "Receiving facility",
+        7: "Date/time of message",
+        9: "Message type",
+        10: "Message control ID",
+        11: "Processing ID",
+        12: "Version ID",
+        15: "Accept acknowledgment type",
+        16: "Application acknowledgment type",
+    },
+    "EVN": {
+        1: "Event type code",
+        2: "Recorded date/time",
+        5: "Operator ID",
+        6: "Event occurred",
+    },
+    "PID": {
+        1: "Set ID",
+        3: "Patient identifier list",
+        5: "Patient name",
+        7: "Date of birth",
+        8: "Administrative sex",
+        11: "Patient address",
+        13: "Phone number - home",
+        19: "SSN / national ID",
+    },
+    "PD1": {4: "Patient primary care provider"},
+    "NK1": {1: "Set ID", 2: "Name", 3: "Relationship", 5: "Phone number"},
+    "PV1": {
+        1: "Set ID",
+        2: "Patient class",
+        3: "Assigned patient location",
+        7: "Attending doctor",
+        10: "Hospital service",
+        19: "Visit number",
+        44: "Admit date/time",
+        45: "Discharge date/time",
+    },
+    "AL1": {
+        1: "Set ID",
+        2: "Allergen type",
+        3: "Allergen",
+        4: "Severity",
+        5: "Reaction",
+    },
+    "DG1": {
+        1: "Set ID",
+        3: "Diagnosis code",
+        4: "Diagnosis description",
+        6: "Diagnosis type",
+    },
+    "ORC": {
+        1: "Order control",
+        2: "Placer order number",
+        3: "Filler order number",
+        5: "Order status",
+        9: "Date/time of transaction",
+        12: "Ordering provider",
+    },
+    "OBR": {
+        1: "Set ID",
+        2: "Placer order number",
+        3: "Filler order number",
+        4: "Universal service identifier",
+        7: "Observation date/time",
+        13: "Relevant clinical information",
+        16: "Ordering provider",
+        18: "Placer field 1 (accession number)",
+        24: "Diagnostic service section",
+        25: "Result status",
+        27: "Quantity/timing (priority)",
+        32: "Principal result interpreter",
+    },
+    "OBX": {
+        1: "Set ID",
+        2: "Value type",
+        3: "Observation identifier",
+        4: "Observation sub-ID",
+        5: "Observation value",
+        6: "Units",
+        7: "Reference range",
+        8: "Abnormal flags",
+        11: "Observation result status",
+        14: "Date/time of the observation",
+        16: "Responsible observer",
+    },
+    "NTE": {1: "Set ID", 3: "Comment"},
+    "SCH": {
+        1: "Placer appointment ID",
+        2: "Filler appointment ID",
+        6: "Event reason",
+        7: "Appointment reason",
+        11: "Appointment timing quantity",
+        16: "Filler contact person",
+        25: "Filler status code",
+    },
+    "AIS": {
+        1: "Set ID",
+        3: "Universal service identifier",
+        4: "Start date/time",
+        7: "Duration",
+    },
+    "AIP": {1: "Set ID", 3: "Personnel resource ID", 4: "Resource type"},
+    "MSA": {1: "Acknowledgment code", 2: "Message control ID", 3: "Text message"},
+    "ERR": {2: "Error location", 3: "HL7 error code", 4: "Severity", 8: "User message"},
+    "QPD": {1: "Message query name", 2: "Query tag", 3: "Patient identifier"},
+    "RCP": {1: "Query priority", 2: "Quantity limited request"},
+    "QAK": {1: "Query tag", 2: "Query response status"},
+    "ZRH": {
+        1: "Set ID",
+        2: "Treatment plan ID",
+        3: "Goal",
+        4: "Sessions completed",
+        5: "Latest pain score (0-10)",
+        6: "Latest range of motion (degrees)",
+    },
+}
+
+
+def segment_name(name: str) -> str:
+    return SEGMENTS.get(
+        name, "Custom segment" if name.startswith("Z") else "Unknown segment"
+    )
+
+
+def field_name(segment: str, number: int) -> str:
+    return FIELDS.get(segment, {}).get(number, "")

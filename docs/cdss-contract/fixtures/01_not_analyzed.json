@@ -1,0 +1,12 @@
+{
+  "request": "GET /api/v1/scans/2/cdss-result",
+  "as": "staff",
+  "status": 404,
+  "note": "No result yet. Show 'Not analyzed' and (staff) the Run AI button.",
+  "body": {
+    "error": {
+      "code": "not_found",
+      "message": "Result not found."
+    }
+  }
+}

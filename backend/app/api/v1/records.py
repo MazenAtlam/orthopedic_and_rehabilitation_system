@@ -5,7 +5,7 @@ from __future__ import annotations
 from datetime import date
 from typing import Any
 
-from flask import Blueprint, Response, jsonify, request
+from flask import Blueprint, Response, jsonify, request, send_file
 from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError
 
@@ -24,9 +24,11 @@ from app.extensions import db
 from app.models import (
     Icd10Code,
     MedicalRecord,
+    MedicalRecordVersion,
     Patient,
     Prescription,
 )
+from app.services.prescription_pdf import prescription_pdf
 from app.schemas import (
     ValidationError,
     as_date,
@@ -68,7 +70,59 @@ def _serialize(record: MedicalRecord) -> dict[str, Any]:
         "icd10_description": record.icd10.description,
         "staff_name": record.staff.full_name,
         "notes": record.notes,
+        "version": record.version,
     }
+
+
+SNAPSHOT_FIELDS = (
+    "visit_date",
+    "chief_complaint",
+    "affected_area",
+    "diagnosis",
+    "icd10_code",
+    "notes",
+)
+
+
+def _snapshot(record: MedicalRecord) -> dict[str, Any]:
+    return {
+        key: (value.isoformat() if isinstance(value, date) else value)
+        for key in SNAPSHOT_FIELDS
+        for value in [getattr(record, key)]
+    }
+
+
+def _save_version(record: MedicalRecord, kind: str) -> None:
+    """B3.2: keep the state before a change, then advance the version (B3.3)."""
+    db.session.add(
+        MedicalRecordVersion(
+            record_id=record.record_id,
+            version=record.version,
+            snapshot=_snapshot(record),
+            change_kind=kind,
+            changed_by=current_actor().user_id,
+        )
+    )
+    record.version = record.version + 1
+
+
+def _check_version(record: MedicalRecord, payload: dict[str, Any]) -> None:
+    """B3.3: refuse an edit based on an older version (lost-update protection)."""
+    raw = payload.get("version", request.headers.get("If-Match"))
+    if raw is None:
+        return
+    try:
+        expected = int(str(raw).strip('"'))
+    except ValueError as exc:
+        raise ApiError(422, "value", "version must be a whole number.") from exc
+    if expected != record.version:
+        raise ApiError(
+            409,
+            "edit_conflict",
+            f"This record was changed by someone else (now version {record.version}). "
+            "Reload it, then reapply your edit.",
+            details={"current_version": record.version},
+        )
 
 
 def _serialize_prescription(prescription: Prescription) -> dict[str, Any]:
@@ -305,7 +359,9 @@ def update_record(record_id: int) -> Response:
         raise ValidationError(errors)
     if "icd10_code" in values:
         _assert_known_icd10(str(values["icd10_code"]))
+    _check_version(record, payload)
 
+    _save_version(record, "update")
     for field, value in values.items():
         setattr(record, field, value)
     write_audit("medical_record_updated", f"record:{record_id}")
@@ -317,6 +373,74 @@ def update_record(record_id: int) -> Response:
         raise ApiError(
             409, "conflict", "The update conflicts with existing data."
         ) from exc
+    return response
+
+
+@records_bp.get("/records/<int:record_id>/versions")
+@require_patient_or_staff()
+def list_versions(record_id: int) -> Response:
+    """B3.2: earlier versions with the fields that changed after each one."""
+    record = _get_record(record_id)
+    _require_record_access(record)
+    rows = list(
+        db.session.scalars(
+            select(MedicalRecordVersion)
+            .where(MedicalRecordVersion.record_id == record_id)
+            .order_by(MedicalRecordVersion.version)
+        )
+    )
+    states = [r.snapshot for r in rows] + [_snapshot(record)]
+    out = []
+    for index, row in enumerate(rows):
+        after = states[index + 1]
+        out.append(
+            {
+                "version": row.version,
+                "change_kind": row.change_kind,
+                "changed_by": row.changed_by,
+                "changed_at": row.changed_at.isoformat(),
+                "snapshot": row.snapshot,
+                "changes": [
+                    {
+                        "field": key,
+                        "before": row.snapshot.get(key),
+                        "after": after.get(key),
+                    }
+                    for key in SNAPSHOT_FIELDS
+                    if row.snapshot.get(key) != after.get(key)
+                ],
+            }
+        )
+    write_audit("medical_record_history_viewed", f"record:{record_id}")
+    db.session.commit()
+    return jsonify({"current_version": record.version, "versions": out[::-1]})
+
+
+@records_bp.post("/records/<int:record_id>/versions/<int:version>/restore")
+@require_clinical_staff()
+def restore_version(record_id: int, version: int) -> Response:
+    """B3.2: restore an earlier state as a new version (history is never lost)."""
+    record = _get_record(record_id)
+    payload = request.get_json(silent=True) or {}
+    _check_version(record, payload if isinstance(payload, dict) else {})
+    old = db.session.scalar(
+        select(MedicalRecordVersion).where(
+            MedicalRecordVersion.record_id == record_id,
+            MedicalRecordVersion.version == version,
+        )
+    )
+    if old is None:
+        raise ApiError(404, "not_found", "That version does not exist.")
+    _assert_known_icd10(str(old.snapshot["icd10_code"]))
+    _save_version(record, "restore")
+    for key in SNAPSHOT_FIELDS:
+        value = old.snapshot.get(key)
+        if key == "visit_date" and value:
+            value = date.fromisoformat(value)
+        setattr(record, key, value)
+    write_audit("medical_record_restored", f"record:{record_id}:v{version}")
+    response = jsonify(_serialize(record))
+    db.session.commit()
     return response
 
 
@@ -417,4 +541,25 @@ def list_patient_prescriptions(patient_id: int) -> Response:
         page_size=page_size,
     )
     db.session.commit()
+    return response
+
+
+@records_bp.get("/prescriptions/<int:prescription_id>/pdf")
+@require_patient_or_staff()
+def download_prescription(prescription_id: int) -> Response:
+    """Download the documented prescription with the same EMR access rules."""
+    rx = db.session.get(Prescription, prescription_id)
+    if rx is None:
+        raise ApiError(404, "not_found", "Prescription not found.")
+    _require_record_access(rx.record)
+    pdf = prescription_pdf(rx)
+    write_audit("prescription_pdf_downloaded", f"prescription:{prescription_id}")
+    db.session.commit()
+    response = send_file(
+        pdf,
+        mimetype="application/pdf",
+        as_attachment=True,
+        download_name=f"prescription-{prescription_id}.pdf",
+    )
+    response.headers["Cache-Control"] = "private, no-store"
     return response

@@ -2,14 +2,17 @@
 
 from __future__ import annotations
 
+from datetime import datetime, time, timedelta, timezone
 from typing import Any
+
+import pytest
 
 from flask.testing import FlaskClient
 from sqlalchemy import func, select
 
 from app.extensions import db
 from app.models import Appointment, AppointmentStatus, AuditLog
-from app.services import times_overlap
+from app.services import times_overlap, utc_today
 from tests.f01_f08.conftest import (
     CLINIC_DAY,
     SeedData,
@@ -236,3 +239,111 @@ def test_appointment_mutations_are_audited(client: FlaskClient, seed: SeedData) 
         "appointment_cancelled",
     }.issubset(actions)
     assert "Smoke-test note" not in " ".join(resources)
+
+
+def test_booking_on_past_date_is_rejected(client: FlaskClient, seed: SeedData) -> None:
+    headers = auth_headers(client, seed.patient1_email)
+    yesterday = utc_today() - timedelta(days=1)
+    payload = booking(seed, 10, 11)
+    payload["start_time"] = iso_at(10, day=yesterday)
+    payload["end_time"] = iso_at(10, 30, day=yesterday)
+    body = assert_error(
+        client.post("/api/v1/appointments", headers=headers, json=payload),
+        422,
+        "validation_failed",
+    )
+    assert any(item["field"] == "start_time" for item in body["error"]["details"])
+    assert db.session.scalar(select(func.count()).select_from(Appointment)) == 1
+
+
+def _freeze_utc_noon(monkeypatch: pytest.MonkeyPatch) -> datetime:
+    """Pin "now" to 12:00 UTC today so time-of-day rules are deterministic."""
+    import app.api.v1.staff as staff_routes
+    import app.services.appointments as appointment_rules
+
+    noon = datetime.combine(utc_today(), time(12, 0), tzinfo=timezone.utc)
+    monkeypatch.setattr(appointment_rules, "utc_now", lambda: noon)
+    monkeypatch.setattr(staff_routes, "utc_now", lambda: noon)
+    return noon
+
+
+def test_booking_today_is_allowed(
+    client: FlaskClient, seed: SeedData, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _freeze_utc_noon(monkeypatch)
+    headers = auth_headers(client, seed.patient1_email)
+    today = utc_today()
+    payload = booking(seed, 10, 11)
+    payload["start_time"] = iso_at(23, day=today)
+    payload["end_time"] = iso_at(23, 30, day=today)
+    response = client.post("/api/v1/appointments", headers=headers, json=payload)
+    assert response.status_code == 201, response.get_json()
+
+
+def test_reschedule_to_past_date_is_rejected(
+    client: FlaskClient, seed: SeedData
+) -> None:
+    headers = auth_headers(client, seed.patient1_email)
+    yesterday = utc_today() - timedelta(days=1)
+    body = assert_error(
+        client.patch(
+            f"/api/v1/appointments/{seed.appointment_id}",
+            headers=headers,
+            json={
+                "start_time": iso_at(10, day=yesterday),
+                "end_time": iso_at(10, 30, day=yesterday),
+            },
+        ),
+        422,
+        "validation_failed",
+    )
+    assert any(item["field"] == "start_time" for item in body["error"]["details"])
+
+
+def test_availability_is_empty_for_past_date(
+    client: FlaskClient, seed: SeedData
+) -> None:
+    headers = auth_headers(client, seed.patient1_email)
+    yesterday = (utc_today() - timedelta(days=1)).isoformat()
+    response = client.get(
+        f"/api/v1/staff/{seed.doctor_id}/availability?date={yesterday}",
+        headers=headers,
+    )
+    assert response.status_code == 200, response.get_json()
+    assert response.get_json() == []
+
+
+def test_booking_a_slot_that_already_started_today_is_rejected(
+    client: FlaskClient, seed: SeedData, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """All times are UTC: a 10:00 UTC slot is in the past at 12:00 UTC, whatever
+    the user's own time zone (Cairo, at UTC+2, sees it as 12:00 local)."""
+    _freeze_utc_noon(monkeypatch)
+    headers = auth_headers(client, seed.patient1_email)
+    today = utc_today()
+    payload = booking(seed, 10, 11)
+    payload["start_time"] = iso_at(10, day=today)
+    payload["end_time"] = iso_at(10, 30, day=today)
+    body = assert_error(
+        client.post("/api/v1/appointments", headers=headers, json=payload),
+        422,
+        "validation_failed",
+    )
+    messages = [item["message"] for item in body["error"]["details"]]
+    assert any("already passed" in message for message in messages)
+
+
+def test_availability_today_offers_only_future_slots(
+    client: FlaskClient, seed: SeedData, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    noon = _freeze_utc_noon(monkeypatch)
+    headers = auth_headers(client, seed.patient1_email)
+    response = client.get(
+        f"/api/v1/staff/{seed.doctor_id}/availability?date={utc_today().isoformat()}",
+        headers=headers,
+    )
+    assert response.status_code == 200, response.get_json()
+    slots = response.get_json()
+    assert slots, "afternoon slots should still be offered"
+    for slot in slots:
+        assert datetime.fromisoformat(slot.replace("Z", "+00:00")) >= noon

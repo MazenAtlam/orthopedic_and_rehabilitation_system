@@ -67,12 +67,12 @@ export const AnalyticsPage: React.FC = () => {
     invoicesQuery.error;
 
   const chartData = isAdmin
-    ? (systemQuery.data?.daily ?? []).slice(-10).map((item) => ({
+    ? (systemQuery.data?.daily ?? []).map((item) => ({
         label: item.date.slice(5),
         value: item.appointments,
       }))
     : isStaff
-      ? (patientReportQuery.data?.daily ?? []).slice(-10).map((item) => ({
+      ? (patientReportQuery.data?.daily ?? []).map((item) => ({
           label: item.date.slice(5),
           value: item.visits,
         }))
@@ -288,7 +288,7 @@ export const AnalyticsPage: React.FC = () => {
             <ResponsiveContainer width="100%" height="100%">
               <BarChart data={chartData}>
                 <CartesianGrid strokeDasharray="3 3" stroke="#f1f5f9" />
-                <XAxis dataKey="label" tick={{ fontSize: 12 }} />
+                <XAxis dataKey="label" tick={{ fontSize: 12 }} minTickGap={16} />
                 <YAxis allowDecimals={false} tick={{ fontSize: 12 }} />
                 <Tooltip />
                 <Bar dataKey="value" fill="#2563eb" radius={[6, 6, 0, 0]} />

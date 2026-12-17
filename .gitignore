@@ -29,12 +29,15 @@ npm-debug.log*
 
 # AI models and medical data (never commit patient or large data)
 *.pt
+!cdss-service/models/model.pt
 *.pth
 *.onnx
 *.dcm
+!cdss-service/demo/fracatlas/*.dcm
 /data/
-cdss-service/models/*
+cdss-service/training/dataset/
 !cdss-service/models/.gitkeep
+overlays_check/*
 
 # Docker / OS / IDE
 *.log
@@ -43,3 +46,13 @@ Thumbs.db
 .idea/
 .vscode/
 ~$*.xlsx
+
+# Local runtime (portable PostgreSQL, Orthanc data, dev mail outbox, logs)
+/.local/
+/var/
+
+
+
+# Local backups and mail outbox (contain patient data)
+/backups/
+var/

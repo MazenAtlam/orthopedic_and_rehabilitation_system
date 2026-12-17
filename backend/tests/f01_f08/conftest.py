@@ -172,14 +172,14 @@ def seed(app: Flask) -> SeedData:
             full_name="Patient One",
             birth_date=date(1990, 1, 1),
             gender=Gender.male,
-            phone="+12345678901",
+            phone="01012345678",
         ),
         Patient(
             user_id=users[4].user_id,
             full_name="Patient Two",
             birth_date=date(1991, 2, 2),
             gender=Gender.female,
-            phone="+12345678902",
+            phone="01112345678",
         ),
     ]
     db.session.add_all(patients)
@@ -254,3 +254,20 @@ def assert_error(response: Any, status: int, code: str) -> dict[str, Any]:
     assert body["error"]["code"] == code
     assert isinstance(body["error"]["message"], str)
     return body
+
+
+def mailed_token(client: FlaskClient, kind: str, to: str) -> str:
+    """Return the token from the newest ``kind`` email sent to ``to``.
+
+    Reads the development mailbox endpoint, so the email itself is what the
+    test follows, the same way a user clicks the button.
+    """
+    response = client.get("/api/v1/auth/dev-mailbox")
+    assert response.status_code == 200, response.get_json()
+    for message in response.get_json()["messages"]:
+        if message["kind"] == kind and message["to"] == to:
+            marker = "?token="
+            text = message["text"]
+            start = text.index(marker) + len(marker)
+            return text[start:].split()[0]
+    raise AssertionError(f"No {kind} email was sent to {to}.")

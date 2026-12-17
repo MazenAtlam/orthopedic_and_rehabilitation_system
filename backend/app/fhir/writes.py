@@ -21,6 +21,7 @@ from app.models import (
     TreatmentPlan,
     TreatmentPlanStatus,
 )
+from app.services.appointments import is_past_day, is_past_instant
 from app.services.records import clinician_id, insert_visit
 from app.utils.common import ApiError, as_date, as_int, as_money, as_text
 
@@ -110,6 +111,10 @@ def create_appointment(session: Any, data: dict[str, Any]) -> int:
     start = instant(data.get("start"), "start")
     end = instant(data.get("end"), "end")
     slot = appointment_slot(start, end)
+    if is_past_day(start):
+        raise ApiError(422, "value", "Appointments cannot be booked on a past date.")
+    if is_past_instant(start):
+        raise ApiError(422, "value", "This time has already passed.")
     actors = appointment_participants(data)
     selected = data.get("appointmentType", {"text": "consultation"})
     if not isinstance(selected, dict) or selected.get("text") not in APPOINTMENT_TYPES:

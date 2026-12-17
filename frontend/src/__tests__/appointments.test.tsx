@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { render, screen, waitFor } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import type { AxiosResponse } from 'axios';
 import { appointmentsApi, usersApi } from '../api/endpoints';
@@ -123,7 +123,8 @@ describe('AppointmentsPage', () => {
 
     await userEvent.click(screen.getByRole('button', { name: /New Appointment/i }));
     await waitFor(() => {
-      expect(screen.getByText('11:00 UTC')).toBeInTheDocument();
+      // Jest runs in UTC (jest.config.cjs); the browser shows its own zone.
+      expect(screen.getByText('11:00 AM UTC')).toBeInTheDocument();
     });
     await userEvent.click(screen.getByRole('button', { name: /Confirm Booking/i }));
 
@@ -136,5 +137,39 @@ describe('AppointmentsPage', () => {
         }),
       );
     });
+  });
+
+  it('blocks booking on a past date in the form', async () => {
+    mockedAppointments.list.mockResolvedValue(ok([]));
+    mockedUsers.listStaff.mockResolvedValue(
+      ok([
+        {
+          staff_id: 2,
+          user_id: 2,
+          full_name: 'Dr. Karim Nabil',
+          staff_type: 'doctor',
+          specialty: 'Orthopedics',
+          license_no: 'LIC-1',
+          phone: null,
+        },
+      ]),
+    );
+    mockedAppointments.getAvailability.mockResolvedValue(ok(['2099-01-01T11:00:00Z']));
+
+    renderWithQuery();
+    await userEvent.click(await screen.findByRole('button', { name: /New Appointment/i }));
+
+    const dateInput = screen.getByLabelText(/Clinic Date/i);
+    const today = new Date().toISOString().slice(0, 10);
+    expect(dateInput).toHaveAttribute('min', today);
+
+    const yesterday = new Date(Date.now() - 86400000).toISOString().slice(0, 10);
+    mockedAppointments.getAvailability.mockClear();
+    fireEvent.change(dateInput, { target: { value: yesterday } });
+
+    expect(screen.getByText('Past dates cannot be booked.')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /Confirm Booking/i })).toBeDisabled();
+    expect(mockedAppointments.getAvailability).not.toHaveBeenCalledWith(2, yesterday);
+    expect(mockedAppointments.book).not.toHaveBeenCalled();
   });
 });

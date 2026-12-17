@@ -1,0 +1,12 @@
+{
+  "request": "PATCH /api/v1/cdss-results/3/review",
+  "as": "staff",
+  "status": 409,
+  "note": "Someone already reviewed it (D14). Show the message and refetch GET cdss-result to display the current status.",
+  "body": {
+    "error": {
+      "code": "conflict",
+      "message": "This result has already been reviewed."
+    }
+  }
+}

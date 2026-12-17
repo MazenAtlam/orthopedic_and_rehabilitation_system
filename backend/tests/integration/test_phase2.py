@@ -10,6 +10,7 @@ from sqlalchemy.exc import DBAPIError
 from app.utils.common import utcnow
 from app.fhir.resources import ICD10_SYSTEM
 from app.models import AuditLog, metadata
+from scripts.seed import OTHER, PATIENT, THIRD
 
 audit_log = AuditLog.__table__
 
@@ -42,13 +43,20 @@ def test_schema_and_append_only_audit(app, client, tokens):
         client.get("/api/v1/fhir/Encounter", headers=tokens["staff"]).status_code == 200
     )
     engine = app.extensions["ortho_db"]
-    assert len(metadata.tables) == 17
+    assert len(metadata.tables) == 41
     assert set(inspect(engine).get_table_names()) == {
         *metadata.tables,
         "alembic_version",
     }
     with engine.connect() as connection:
-        seed_count = connection.scalar(text("SELECT COUNT(*) FROM patient"))
+        # Seeded patients only: other tests (journey, simulation) register more.
+        seed_count = connection.scalar(
+            text(
+                'SELECT COUNT(*) FROM patient p JOIN "user" u USING (user_id) '
+                "WHERE u.email IN (:a, :b, :c)"
+            ),
+            {"a": PATIENT, "b": OTHER, "c": THIRD},
+        )
         assert seed_count == 3
         assert connection.scalar(
             select(audit_log.c.action).where(audit_log.c.action == "read").limit(1)

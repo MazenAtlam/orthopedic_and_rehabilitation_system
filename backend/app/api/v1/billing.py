@@ -13,6 +13,7 @@ from app.extensions import db as sqla_db
 from app.models import (
     Appointment,
     Icd10Code,
+    InsuranceCoverage,
     Invoice,
     InvoiceItem,
     InvoiceStatus,
@@ -22,6 +23,8 @@ from app.models import (
     PaymentStatus,
     Service,
 )
+from app.api.v1.responses import list_response
+from app.services.terminology import invoice_on_hold
 from app.utils.common import (
     MAX_ID,
     MAX_MONEY,
@@ -152,6 +155,33 @@ def visible(statement: Any) -> Any:
     return statement
 
 
+def coverage_and_hold(session: Any, invoice: Invoice | None) -> dict[str, Any]:
+    """Insurance split and billing-hold flag, for the list and the detail view."""
+    coverage = (
+        session.get(InsuranceCoverage, invoice.coverage_id)
+        if invoice is not None and invoice.coverage_id
+        else None
+    )
+    split = None
+    if coverage is not None and invoice is not None:
+        insurer_share = (
+            invoice.total_amount * coverage.coverage_percent / 100
+        ).quantize(Decimal("0.01"))
+        split = {
+            "coverage_id": coverage.coverage_id,
+            "payer_name": coverage.payer_name,
+            "member_id": coverage.member_id,
+            "coverage_percent": str(coverage.coverage_percent),
+            "insurer_share": str(insurer_share),
+            "patient_share": str(invoice.total_amount - insurer_share),
+        }
+    return {
+        "coverage": split,
+        "diagnosis_id": invoice.diagnosis_id if invoice else None,
+        "billing_hold": bool(invoice and invoice_on_hold(session, invoice)),
+    }
+
+
 def invoice_details(session: Any, invoice_id: int) -> dict[str, Any]:
     row = (
         session.execute(
@@ -188,8 +218,10 @@ def invoice_details(session: Any, invoice_id: int) -> dict[str, Any]:
         .where(Payment.invoice_id == invoice_id)
         .order_by(Payment.payment_id)
     ).mappings()
+    invoice = session.get(Invoice, invoice_id)
     return {
         **clean_row(row),
+        **coverage_and_hold(session, invoice),
         "items": [clean_row(item) for item in items],
         "payments": [clean_row(item) for item in payments],
     }
@@ -207,7 +239,21 @@ def invoice_list() -> Response:
         if status not in ("unpaid", "partial", "paid", "cancelled"):
             raise ApiError(422, "value", "Unknown invoice status.")
         statement = statement.where(Invoice.status == InvoiceStatus(status))
-    return list_rows(sqla_db.session, statement, Invoice.invoice_id.desc())
+    session = sqla_db.session
+    page = as_int(request.args.get("page", "1"), "page", maximum=1_000_000)
+    size = as_int(request.args.get("page_size", "25"), "page_size", maximum=100)
+    total = session.scalar(select(func.count()).select_from(statement.subquery())) or 0
+    rows = session.execute(
+        statement.order_by(Invoice.invoice_id.desc())
+        .offset((page - 1) * size)
+        .limit(size)
+    ).mappings()
+    items = [  # same hold and insurance facts as the detail view
+        clean_row(item)
+        | coverage_and_hold(session, session.get(Invoice, item["invoice_id"]))
+        for item in rows
+    ]
+    return list_response(items, total=int(total), page=page, page_size=size)
 
 
 @billing.get("/invoices/<int:invoice_id>")
@@ -241,6 +287,13 @@ def invoice_create() -> tuple[dict[str, Any], int]:
     if appointment_id is not None:
         appointment_id = as_int(appointment_id, "appointment_id")
     diagnosis = as_text(data.get("icd10_code"), "icd10_code", maximum=10, optional=True)
+    # SB1.10: link the charge to a SNOMED-coded diagnosis; it is held until coded.
+    diagnosis_id = data.get("diagnosis_id")
+    if diagnosis_id is not None:
+        diagnosis_id = as_int(diagnosis_id, "diagnosis_id")
+    coverage_id = data.get("coverage_id")
+    if coverage_id is not None:
+        coverage_id = as_int(coverage_id, "coverage_id")
     issue = (
         as_date(data["issue_date"], "issue_date")
         if "issue_date" in data
@@ -301,10 +354,29 @@ def invoice_create() -> tuple[dict[str, Any], int]:
             422, "value", "Each invoice item must refer to an active service."
         )
     total = calculate_invoice_total(prices, quantities)
+    if coverage_id is not None:
+        coverage = session.get(InsuranceCoverage, coverage_id)
+        if (
+            coverage is None
+            or coverage.patient_id != patient_id
+            or not coverage.active
+            or coverage.valid_from > issue
+            or (coverage.valid_to is not None and coverage.valid_to < issue)
+        ):
+            raise ApiError(
+                422,
+                "value",
+                (
+                    "coverage_id must be an active policy "
+                    "of this patient on the issue date."
+                ),
+            )
     bill = Invoice(
         patient_id=patient_id,
         appointment_id=appointment_id,
         icd10_code=diagnosis,
+        diagnosis_id=diagnosis_id,
+        coverage_id=coverage_id,
         issue_date=issue,
         due_date=due,
         total_amount=total,
@@ -337,6 +409,13 @@ def pay(invoice_id: int) -> tuple[dict[str, Any], int]:
     method = data.get("method", "online")
     if method not in ("online", "cash", "card"):
         raise ApiError(422, "value", "Choose online, cash or card.")
+    held = sqla_db.session.get(Invoice, invoice_id)
+    if held is not None and invoice_on_hold(sqla_db.session(), held):
+        raise ApiError(
+            409,
+            "billing_hold",
+            "This charge is on hold until the linked diagnosis is coded and confirmed.",
+        )
     actor = current_actor()
     if actor.is_patient and method != "online":
         raise ApiError(403, "forbidden", "Patients can use simulated online payment.")

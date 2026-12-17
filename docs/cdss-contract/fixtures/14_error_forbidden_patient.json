@@ -1,0 +1,12 @@
+{
+  "request": "POST /api/v1/scans/2/analyze",
+  "as": "patient",
+  "status": 403,
+  "note": "Patients never see the Run AI button, so this only happens by mistake.",
+  "body": {
+    "error": {
+      "code": "forbidden",
+      "message": "Staff access is required."
+    }
+  }
+}

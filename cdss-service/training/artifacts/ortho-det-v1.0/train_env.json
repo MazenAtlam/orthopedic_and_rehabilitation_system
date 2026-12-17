@@ -1,0 +1,16 @@
+{
+  "packages": {
+    "ultralytics": "8.4.233",
+    "torch": "2.14.1+cu130",
+    "pydicom": "3.0.2",
+    "Pillow": "13.0.0",
+    "numpy": "2.4.6",
+    "pandas": "2.2.3",
+    "scikit-learn": "1.6.1",
+    "imagehash": "4.3.2",
+    "matplotlib": "3.10.0"
+  },
+  "ultralytics": "8.4.233",
+  "gpu": "NVIDIA L4",
+  "cuda": "13.0"
+}

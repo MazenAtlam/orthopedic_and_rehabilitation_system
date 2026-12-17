@@ -424,7 +424,7 @@ MAPPINGS = {
         observation_resource,
     ),
     "ImagingStudy": Mapping(
-        select(Scan.__table__),
+        select(Scan.__table__).where(Scan.__table__.c.archived_at.is_(None)),
         Scan.__table__.c.scan_id,
         Scan.__table__.c.patient_id,
         imaging_resource,
@@ -435,11 +435,13 @@ MAPPINGS = {
             Scan.patient_id,
             Scan.record_id,
             Scan.study_date,
-        ).select_from(
+        )
+        .select_from(
             CdssResult.__table__.join(
                 Scan.__table__, CdssResult.scan_id == Scan.scan_id
             )
-        ),
+        )
+        .where(Scan.__table__.c.archived_at.is_(None)),
         CdssResult.__table__.c.result_id,
         Scan.__table__.c.patient_id,
         diagnostic_report_resource,

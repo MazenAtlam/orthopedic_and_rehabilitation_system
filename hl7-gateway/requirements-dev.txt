@@ -1,0 +1,2 @@
+# The gateway itself uses only the Python standard library.
+pytest==8.4.2

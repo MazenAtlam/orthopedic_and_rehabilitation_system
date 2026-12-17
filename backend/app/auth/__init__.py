@@ -22,6 +22,8 @@ from app.auth.tokens import (
     current_token_id,
     issue_access_token,
     issue_tokens,
+    password_version,
+    password_version_matches,
     revoke_current_refresh_token,
 )
 
@@ -34,6 +36,8 @@ __all__ = [
     "issue_access_token",
     "issue_tokens",
     "load_actor",
+    "password_version",
+    "password_version_matches",
     "require_admin",
     "require_admin_or_staff",
     "require_clinical_staff",

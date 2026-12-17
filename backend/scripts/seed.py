@@ -8,7 +8,7 @@ from typing import Any
 import bcrypt
 import click
 from flask import current_app
-from sqlalchemy import func, select
+from sqlalchemy import func, select, update
 from sqlalchemy.dialects.postgresql import insert
 
 from app.models import (
@@ -52,6 +52,7 @@ ICD10_SAMPLE = (
 ADMIN = "admin@hcis.test"
 STAFF = "doctor1@hcis.test"
 PHYSIO = "physio1@hcis.test"
+RADIOLOGIST = "radiologist1@hcis.test"
 PATIENT = "patient1@hcis.test"
 OTHER = "patient2@hcis.test"
 THIRD = "patient3@hcis.test"
@@ -60,6 +61,7 @@ DEMO_ACCOUNTS = {
     ADMIN: "admin",
     STAFF: "staff",
     PHYSIO: "staff",
+    RADIOLOGIST: "staff",
     PATIENT: "patient",
     OTHER: "patient",
     THIRD: "patient",
@@ -71,6 +73,10 @@ def install_command(app: Any) -> None:
     @app.cli.command("seed-demo")
     def seed_command() -> None:
         load_demo()
+
+    @app.cli.command("seed-terminology")
+    def terminology_command() -> None:
+        load_terminology_demo()
 
 
 def insert_one(connection: Any, model: Any, **values: Any) -> Any:
@@ -133,11 +139,24 @@ def seed_imaging_example(connection: Any) -> bool:
         int(actor),
         scan_id,
         {
-            "model_version": "demo-fixture-v1",
+            "model_version": "demo-fixture-v1.0",
+            "finding": "Possible fracture (1 region)",
+            "confidence": 0.92,
+            "detections": [
+                {
+                    "label": "fracture",
+                    "confidence": 0.92,
+                    "x": 0.41,
+                    "y": 0.52,
+                    "w": 0.12,
+                    "h": 0.09,
+                }
+            ],
+            "image_width": 640,
+            "image_height": 640,
             "report_text": (
                 "Fictional accepted finding for the integration demonstration."
             ),
-            "confidence": 0.92,
         },
     )
     review_cdss_result(connection, int(actor), approved["result_id"], "accepted")
@@ -146,8 +165,13 @@ def seed_imaging_example(connection: Any) -> bool:
         int(actor),
         scan_id,
         {
-            "model_version": "demo-fixture-v1",
-            "report_text": "Fictional preliminary finding awaiting staff review.",
+            "model_version": "demo-fixture-v1.0",
+            "finding": "No fracture detected",
+            "confidence": None,
+            "detections": [],
+            "report_text": (
+                "No fracture detected by AI. This does not exclude a fracture."
+            ),
         },
     )
     record_annotation(
@@ -225,6 +249,14 @@ def seed(engine: Any) -> bool:
             specialty="Rehabilitation",
             staff_type=StaffType.physiotherapist,
         )
+        insert_one(
+            connection,
+            Staff,
+            user_id=ids[RADIOLOGIST],
+            full_name="Demo Radiologist",
+            specialty="Musculoskeletal radiology",
+            staff_type=StaffType.radiologist,
+        )
         first = insert_one(
             connection,
             Patient,
@@ -232,6 +264,10 @@ def seed(engine: Any) -> bool:
             full_name="Nour Example",
             birth_date=date(1993, 3, 12),
             gender=Gender.female,
+            phone="01000000101",
+            national_id="29303120100011",
+            emergency_contact="Hoda Example - 01000000201",
+            address="12 Demo Street, Giza (fictional)",
         )
         second = insert_one(
             connection,
@@ -240,6 +276,10 @@ def seed(engine: Any) -> bool:
             full_name="Karim Example",
             birth_date=date(1988, 6, 8),
             gender=Gender.male,
+            phone="01100000102",
+            national_id="28806080100032",
+            emergency_contact="Samir Example - 01100000202",
+            address="5 Sample Road, Cairo (fictional)",
         )
         insert_one(
             connection,
@@ -248,6 +288,10 @@ def seed(engine: Any) -> bool:
             full_name="Salma Example",
             birth_date=date(1996, 7, 15),
             gender=Gender.female,
+            phone="01200000103",
+            national_id="29607150100043",
+            emergency_contact="Laila Example - 01200000203",
+            address="9 Test Avenue, Alexandria (fictional)",
         )
         today = utcnow().date()
         service_ids = {
@@ -361,13 +405,45 @@ def seed(engine: Any) -> bool:
                     status=PaymentStatus.success,
                     paid_at=start + timedelta(hours=1),
                 )
+        assign_mrns(connection)
         seed_imaging_example(connection)
     return True
+
+
+def assign_mrns(connection: Any) -> None:
+    """Rows inserted with Core skip the ORM hook: give them their MRN here."""
+    from app.models.patient import mrn_for
+
+    table = Patient.__table__
+    for (patient_id,) in connection.execute(
+        select(table.c.patient_id).where(table.c.mrn.is_(None))
+    ):
+        connection.execute(
+            update(Patient)
+            .where(table.c.patient_id == patient_id)
+            .values(mrn=mrn_for(patient_id))
+        )
 
 
 def load_demo() -> None:
     created = seed(db())
     click.echo("Loaded demo data." if created else "Demo data already loaded.")
+    load_terminology_demo()
+
+
+def load_terminology_demo() -> None:
+    """Import and activate the FICTIONAL SNOMED-to-ICD-10 test release (SB1)."""
+    from app.extensions import db as sqla
+    from app.services.terminology import ensure_demo_release
+
+    release = ensure_demo_release(sqla.session())
+    sqla.session.commit()
+    click.echo(
+        (
+            f"Terminology: {release.name} {release.version} "
+            f"({release.status.value}, fictional)."
+        )
+    )
 
 
 def main() -> None:

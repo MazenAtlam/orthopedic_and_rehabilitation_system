@@ -1,3 +1,4 @@
+import { PrescriptionDownload } from './PrescriptionDownload';
 import React, { useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { FileCode2, Pill, HeartPulse, Plus, AlertCircle } from 'lucide-react';
@@ -5,6 +6,7 @@ import { extractApiError } from '../../api/client';
 import { billingApi, clinicalApi, fhirApi, usersApi } from '../../api/endpoints';
 import { usePermissions } from '../../hooks/usePermissions';
 import { formatDate } from '../../utils/formatters';
+import { RecordEditor } from './RecordEditor';
 
 export const ClinicalEmrPage: React.FC = () => {
   const { user, isStaff } = usePermissions();
@@ -340,6 +342,7 @@ export const ClinicalEmrPage: React.FC = () => {
                       </p>
                     )}
                     {rec.notes && <p className="text-slate-700 text-xs">{rec.notes}</p>}
+                    <RecordEditor record={rec} canEdit={isStaff} />
                   </div>
                 ))}
               </div>
@@ -439,9 +442,10 @@ export const ClinicalEmrPage: React.FC = () => {
                         `Visit #${rx.record_id}`}
                     </p>
                   </div>
-                  <span className="text-xs text-slate-400">
-                    {rx.created_at ? formatDate(rx.created_at) : `Record #${rx.record_id}`}
-                  </span>
+                  <div className="text-right">
+                    <p className="text-xs text-slate-500">Visit #{rx.record_id}</p>
+                    <PrescriptionDownload id={rx.prescription_id} />
+                  </div>
                 </div>
               ))}
             </div>

@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from datetime import datetime, timezone
+from datetime import date, datetime, timezone
 
 
 def utc(value: datetime) -> datetime:
@@ -15,6 +15,35 @@ def utc(value: datetime) -> datetime:
 def iso_utc(value: datetime) -> str:
     """Render a datetime as an ISO-8601 UTC string with a ``Z`` suffix."""
     return utc(value).isoformat().replace("+00:00", "Z")
+
+
+# Time rule: every timestamp is stored and compared in UTC. Browsers convert to
+# the user's own time zone only for display.
+
+
+def utc_now() -> datetime:
+    """Return the current instant in UTC."""
+    return datetime.now(timezone.utc)
+
+
+def utc_today() -> date:
+    """Return the current calendar date in UTC (the clinic schedule's time base)."""
+    return utc_now().date()
+
+
+def is_past_day(value: datetime | date) -> bool:
+    """Report whether ``value`` falls on a calendar day before today (UTC)."""
+    day = utc(value).date() if isinstance(value, datetime) else value
+    return day < utc_today()
+
+
+def is_past_instant(value: datetime) -> bool:
+    """Report whether ``value`` has already started (compared in UTC).
+
+    Stricter than ``is_past_day`` and independent of the viewer's time zone:
+    a slot that began earlier today can no longer be booked either.
+    """
+    return utc(value) < utc_now()
 
 
 def times_overlap(

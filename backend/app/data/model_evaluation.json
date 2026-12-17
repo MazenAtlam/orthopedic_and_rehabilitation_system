@@ -1,0 +1,101 @@
+{
+  "model_version": "ortho-det-v1.0",
+  "threshold": 0.035,
+  "threshold_target_used": 0.85,
+  "fallback_used": true,
+  "val": {
+    "sensitivity": 0.8615384615384616,
+    "specificity": 0.673469387755102
+  },
+  "test": {
+    "n_images": 291,
+    "n_fractured": 63,
+    "n_normal": 228,
+    "box_precision": 0.12238805970149254,
+    "box_recall": 0.5942028985507246,
+    "box_tp": 41,
+    "box_fp": 294,
+    "box_fn": 28,
+    "map50_ultralytics": 0.37533043699987917,
+    "image_sensitivity": 0.9047619047619048,
+    "image_sensitivity_wilson95": [
+      0.807380773471272,
+      0.9556171200561122
+    ],
+    "image_specificity": 0.5877192982456141,
+    "image_specificity_wilson95": [
+      0.5228852312244725,
+      0.6496463593097543
+    ],
+    "image_confusion": {
+      "tp": 57,
+      "fp": 94,
+      "tn": 134,
+      "fn": 6
+    },
+    "per_region": {
+      "hand": {
+        "n_pos": 33,
+        "n_neg": 59,
+        "sens": 0.9393939393939394,
+        "spec": 0.3728813559322034
+      },
+      "hand+hip+shoulder+mixed": {
+        "n_pos": 0,
+        "n_neg": 1,
+        "sens": null,
+        "spec": 1.0
+      },
+      "hand+leg+mixed": {
+        "n_pos": 1,
+        "n_neg": 0,
+        "sens": 1.0,
+        "spec": null
+      },
+      "hand+shoulder+mixed": {
+        "n_pos": 2,
+        "n_neg": 14,
+        "sens": 1.0,
+        "spec": 0.42857142857142855
+      },
+      "hip": {
+        "n_pos": 2,
+        "n_neg": 14,
+        "sens": 1.0,
+        "spec": 0.8571428571428571
+      },
+      "leg": {
+        "n_pos": 25,
+        "n_neg": 126,
+        "sens": 0.84,
+        "spec": 0.6507936507936508
+      },
+      "leg+hip+mixed": {
+        "n_pos": 0,
+        "n_neg": 7,
+        "sens": null,
+        "spec": 0.7142857142857143
+      },
+      "shoulder": {
+        "n_pos": 0,
+        "n_neg": 7,
+        "sens": null,
+        "spec": 0.8571428571428571
+      }
+    },
+    "per_hardware": {
+      "0": {
+        "n_pos": 59,
+        "n_neg": 228,
+        "sens": 0.8983050847457628,
+        "spec": 0.5877192982456141
+      },
+      "1": {
+        "n_pos": 4,
+        "n_neg": 0,
+        "sens": 1.0,
+        "spec": null
+      }
+    }
+  }
+}

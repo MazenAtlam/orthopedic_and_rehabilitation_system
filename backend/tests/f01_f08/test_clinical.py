@@ -155,6 +155,66 @@ def test_record_update_persists_and_history_is_owner_scoped(
     assert bad_update["error"]["details"][0]["field"] == "icd10_code"
 
 
+def test_record_versions_conflicts_and_restore(
+    client: FlaskClient, seed: SeedData
+) -> None:
+    """B3.2 versioning with diff/restore, B3.3 lost-update protection."""
+    doctor = auth_headers(client, seed.doctor_email)
+    physio = auth_headers(client, seed.physio_email)
+    patient = auth_headers(client, seed.patient1_email)
+    created = client.post("/api/v1/records", headers=doctor, json=record_payload(seed))
+    record = created.get_json()
+    assert record["version"] == 1
+    url = f"/api/v1/records/{record['record_id']}"
+
+    first = client.put(
+        url, headers=doctor, json={"diagnosis": "Meniscal tear", "version": 1}
+    )
+    assert first.status_code == 200 and first.get_json()["version"] == 2
+    # A second clinician still editing version 1 must not overwrite the change.
+    stale = assert_error(
+        client.put(url, headers=physio, json={"notes": "Physio view", "version": 1}),
+        409,
+        "edit_conflict",
+    )
+    assert stale["error"]["details"]["current_version"] == 2
+    header = client.put(
+        url, headers={**physio, "If-Match": '"2"'}, json={"notes": "Physio view"}
+    )
+    assert header.status_code == 200 and header.get_json()["version"] == 3
+
+    history = client.get(f"{url}/versions", headers=patient).get_json()
+    assert history["current_version"] == 3
+    assert [v["version"] for v in history["versions"]] == [2, 1]
+    v1 = history["versions"][1]
+    assert v1["changes"] == [
+        {
+            "field": "diagnosis",
+            "before": "Knee osteoarthritis",
+            "after": "Meniscal tear",
+        }
+    ]
+
+    assert_error(
+        client.post(f"{url}/versions/1/restore", headers=patient), 403, "forbidden"
+    )
+    assert_error(
+        client.post(f"{url}/versions/9/restore", headers=doctor), 404, "not_found"
+    )
+    restored = client.post(
+        f"{url}/versions/1/restore", headers=doctor, json={"version": 3}
+    )
+    assert restored.status_code == 200, restored.get_json()
+    body = restored.get_json()
+    assert body["diagnosis"] == "Knee osteoarthritis" and body["version"] == 4
+    assert body["notes"] == "SECRET CLINICAL NOTE"
+    kinds = [
+        v["change_kind"]
+        for v in client.get(f"{url}/versions", headers=doctor).get_json()["versions"]
+    ]
+    assert kinds == ["restore", "update", "update"]
+
+
 def test_prescription_creation_and_patient_listing(
     client: FlaskClient, seed: SeedData
 ) -> None:

@@ -14,7 +14,7 @@ from app.errors import ApiError
 from app.extensions import db
 from app.models import Appointment, AppointmentStatus, Staff, StaffType, User, UserRole
 from app.schemas import as_choice, as_date, as_text, like_pattern, pagination
-from app.services import iso_utc, times_overlap
+from app.services import is_past_day, iso_utc, times_overlap, utc_now
 
 staff_bp = Blueprint("staff", __name__, url_prefix="/staff")
 staff_bp.before_request(load_actor)
@@ -93,6 +93,9 @@ def staff_availability(staff_id: int) -> Response:
     if staff is None or not staff.user.is_active:
         raise ApiError(404, "not_found", "The requested staff member was not found.")
 
+    # Past dates cannot be booked, so they never offer free slots.
+    past_day = is_past_day(day)
+
     start_hour = int(current_app.config["SLOT_START_HOUR"])
     end_hour = int(current_app.config["SLOT_END_HOUR"])
     slot_minutes = int(current_app.config["SLOT_MINUTES"])
@@ -112,8 +115,13 @@ def staff_availability(staff_id: int) -> Response:
     step = timedelta(minutes=slot_minutes)
     slots: list[dict[str, str]] = []
     cursor = window_start
-    while cursor + step <= window_end:
+    now = utc_now()
+    while not past_day and cursor + step <= window_end:
         slot_end = cursor + step
+        if cursor < now:
+            # Already started (UTC): never offered, whatever the viewer's time zone.
+            cursor = slot_end
+            continue
         if not any(
             times_overlap(cursor, slot_end, item.start_time, item.end_time)
             for item in booked
