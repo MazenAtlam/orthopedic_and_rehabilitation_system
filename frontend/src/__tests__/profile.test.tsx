@@ -47,7 +47,7 @@ const PATIENT_PROFILE: ProfileResponse = {
     full_name: 'Omar Hassan',
     birth_date: '1990-04-12',
     gender: 'male',
-    phone: '+20 100 123 4567',
+    phone: '01001234567',
     address: null,
     national_id: null,
     emergency_contact: null,
@@ -88,8 +88,9 @@ describe('ProfilePage', () => {
     renderPage();
     expect(await screen.findByRole('heading', { name: 'Omar Hassan' })).toBeInTheDocument();
     expect(screen.getByText('omar@hcis.test')).toBeInTheDocument();
-    expect(screen.getByText('+20 100 123 4567')).toBeInTheDocument();
-    expect(screen.getByText('My Imaging Studies')).toBeInTheDocument();
+    expect(screen.getByText('01001234567')).toBeInTheDocument();
+    // C2: imaging lives on the DICOM viewer page only.
+    expect(screen.queryByText('My Imaging Studies')).not.toBeInTheDocument();
 
     await userEvent.click(screen.getByRole('button', { name: /Edit Profile/i }));
     const name = screen.getByLabelText('Full Name');
@@ -104,7 +105,7 @@ describe('ProfilePage', () => {
         expect.objectContaining({
           full_name: 'Omar H. Hassan',
           address: '12 Nile St, Cairo',
-          phone: '+20 100 123 4567',
+          phone: '01001234567',
         }),
       ),
     );
@@ -124,7 +125,43 @@ describe('ProfilePage', () => {
     expect(screen.getByLabelText(/Current Password/)).toBeInTheDocument();
 
     await userEvent.click(screen.getByRole('button', { name: /Save Changes/i }));
-    expect(await screen.findByRole('alert')).toHaveTextContent(/current password/i);
+    expect(
+      await screen.findByText('Enter your current password to change the email.'),
+    ).toBeInTheDocument();
+    expect(mockedProfile.update).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ['0125', 'Must be exactly 11 digits (you entered 4).'],
+    ['0100123456', 'Must be exactly 11 digits (you entered 10).'],
+    ['0100 123 4567', 'Must contain digits 0-9 only (no spaces, +, - or other symbols).'],
+    ['01301234567', 'Must be an Egyptian mobile number starting with 010, 011, 012 or 015.'],
+  ])('rejects phone %s with a specific message (C4)', async (phone, message) => {
+    mockedProfile.get.mockResolvedValue(ok(PATIENT_PROFILE));
+    renderPage();
+    await userEvent.click(await screen.findByRole('button', { name: /Edit Profile/i }));
+    const field = screen.getByLabelText('Phone');
+    await userEvent.clear(field);
+    await userEvent.type(field, phone);
+    await userEvent.click(screen.getByRole('button', { name: /Save Changes/i }));
+    expect(await screen.findByText(message)).toBeInTheDocument();
+    expect(field).toHaveAttribute('aria-invalid', 'true');
+    expect(mockedProfile.update).not.toHaveBeenCalled();
+  });
+
+  it('checks national ID, emergency contact and address before saving (C4)', async () => {
+    mockedProfile.get.mockResolvedValue(ok(PATIENT_PROFILE));
+    renderPage();
+    await userEvent.click(await screen.findByRole('button', { name: /Edit Profile/i }));
+    await userEvent.type(screen.getByLabelText('National ID'), '12345');
+    await userEvent.type(screen.getByLabelText('Emergency Contact'), 'Mother');
+    await userEvent.type(screen.getByLabelText('Address'), 'abc');
+    await userEvent.click(screen.getByRole('button', { name: /Save Changes/i }));
+    expect(
+      await screen.findByText('Must be exactly 14 digits (you entered 5).'),
+    ).toBeInTheDocument();
+    expect(screen.getByText('Use the format "Name - 01XXXXXXXXX".')).toBeInTheDocument();
+    expect(screen.getByText('Must be at least 5 characters.')).toBeInTheDocument();
     expect(mockedProfile.update).not.toHaveBeenCalled();
   });
 });

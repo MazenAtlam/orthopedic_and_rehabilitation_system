@@ -17,6 +17,7 @@ jest.mock('../api/endpoints', () => ({
     getPatientRecords: jest.fn().mockResolvedValue({ data: [] }),
   },
   imagingApi: {
+    removeScan: jest.fn(),
     uploadScan: jest.fn(),
     listScans: jest.fn(),
     getViewerToken: jest.fn(),
@@ -26,6 +27,9 @@ jest.mock('../api/endpoints', () => ({
     fetchCdssImageBlob: jest.fn(),
     listAnnotations: jest.fn(),
     saveAnnotation: jest.fn(),
+    listKeyImages: jest.fn(),
+    keyImageBlob: jest.fn(),
+    deleteKeyImage: jest.fn(),
   },
 }));
 
@@ -160,6 +164,7 @@ function mockStudies(result: CdssResult | null) {
     ),
   );
   mockedImaging.listAnnotations.mockResolvedValue(ok([]));
+  mockedImaging.listKeyImages.mockResolvedValue(ok([]));
   mockedImaging.fetchCdssImageBlob.mockRejectedValue(notFound());
   if (result) mockedImaging.getCdssResult.mockResolvedValue(ok(result));
   else mockedImaging.getCdssResult.mockRejectedValue(notFound());
@@ -220,10 +225,11 @@ describe('PatientImagingPanel (F21 viewer, F24 CDSS, B2 notes, B3 compare)', () 
     expect(screen.getByTestId('cdss-disclaimer')).toHaveTextContent(
       'AI-assisted result, requires clinician review.',
     );
-    expect(screen.getByRole('meter', { name: 'Model confidence' })).toHaveAttribute(
-      'aria-valuenow',
-      '87',
-    );
+    // The study-level fracture probability is shown as a percentage bar.
+    expect(screen.getByTestId('cdss-probability')).toHaveTextContent('Fracture probability87%');
+    expect(screen.getByText('2 regions marked on the image')).toBeInTheDocument();
+    // C3: image and finding sit in one row.
+    expect(screen.getByTestId('cdss-finding-column')).toHaveTextContent('Possible fracture');
 
     await userEvent.click(screen.getByRole('button', { name: 'Accept' }));
     await waitFor(() =>
@@ -239,8 +245,8 @@ describe('PatientImagingPanel (F21 viewer, F24 CDSS, B2 notes, B3 compare)', () 
     mockedImaging.analyzeScan.mockResolvedValueOnce(ok(PENDING));
 
     renderPanel();
-    expect(await screen.findByText(/No AI analysis has been run/)).toBeInTheDocument();
-    await userEvent.click(screen.getByRole('button', { name: /Run AI Analysis/i }));
+    expect(await screen.findByText(/No analysis has been run/)).toBeInTheDocument();
+    await userEvent.click(screen.getByRole('button', { name: /Run Analysis/i }));
     await waitFor(() => expect(mockedImaging.analyzeScan).toHaveBeenCalledWith(9));
     expect(await screen.findByRole('button', { name: 'Reject' })).toBeInTheDocument();
   });
@@ -250,10 +256,10 @@ describe('PatientImagingPanel (F21 viewer, F24 CDSS, B2 notes, B3 compare)', () 
     mockStudies(PENDING);
 
     renderPanel();
-    expect(await screen.findByText(/No clinician-reviewed AI result/)).toBeInTheDocument();
+    expect(await screen.findByText(/No clinician-reviewed result/)).toBeInTheDocument();
     expect(screen.queryByText('Possible fracture (2 regions)')).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Accept' })).not.toBeInTheDocument();
-    expect(screen.queryByRole('button', { name: /Run AI Analysis/i })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /Run Analysis/i })).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: /Upload DICOM/i })).not.toBeInTheDocument();
     expect(
       screen.queryByRole('button', { name: /Save to Patient Record/i }),
@@ -287,6 +293,30 @@ describe('PatientImagingPanel (F21 viewer, F24 CDSS, B2 notes, B3 compare)', () 
     expect(await screen.findByText('This result has already been reviewed.')).toBeInTheDocument();
     expect(await screen.findByText('rejected')).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Accept' })).not.toBeInTheDocument();
+  });
+
+  it('lets a doctor remove a study after confirming (C6); patients see no remove button', async () => {
+    useAuthStore.getState().login(STAFF, 'staff-jwt');
+    mockStudies(PENDING);
+    mockedImaging.removeScan.mockResolvedValueOnce(ok(undefined as never));
+
+    const { unmount } = renderPanel();
+    await screen.findByTitle(/DICOM viewer: MR • KNEE/);
+    const list = screen.getByRole('complementary', { name: 'Imaging studies' });
+    const removeButtons = within(list).getAllByRole('button', { name: /Remove study #/ });
+    expect(removeButtons).toHaveLength(SCANS.length);
+    await userEvent.click(removeButtons[0]);
+    const dialog = screen.getByRole('alertdialog');
+    expect(mockedImaging.removeScan).not.toHaveBeenCalled();
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Remove' }));
+    await waitFor(() => expect(mockedImaging.removeScan).toHaveBeenCalledTimes(1));
+    unmount();
+
+    useAuthStore.getState().login(PATIENT, 'patient-jwt');
+    mockStudies(PENDING);
+    renderPanel();
+    await screen.findByTitle(/DICOM viewer: MR • KNEE/);
+    expect(screen.queryByRole('button', { name: /Remove study #/ })).not.toBeInTheDocument();
   });
 
   it('shows two viewers side by side in comparison mode', async () => {

@@ -1,10 +1,8 @@
 from __future__ import annotations
 
 import json
-import os
 import sys
 from collections.abc import Iterator
-from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
@@ -16,8 +14,6 @@ from flask.testing import FlaskClient
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
-os.environ.setdefault("YOLO_CONFIG_DIR", "/tmp/ultralytics-test")
-os.environ.setdefault("YOLO_OFFLINE", "1")
 
 from app.app import create_app  # noqa: E402
 from app.config import Settings  # noqa: E402
@@ -54,11 +50,8 @@ class FakeDetector:
 def write_model_config(path: Path, **overrides: Any) -> Path:
     cfg = {
         "model_version": MODEL_VERSION,
-        "weights_sha256": "0" * 64,
-        "imgsz": 640,
         "class_names": ["fracture"],
         "conf_threshold": 0.25,
-        "nms_iou": 0.7,
         "max_det": 10,
     }
     cfg.update(overrides)
@@ -74,12 +67,9 @@ def settings(tmp_path: Path) -> Settings:
         orthanc_username="orthanc",
         orthanc_password="orthanc",
         service_key=SERVICE_KEY,
-        model_path=tmp_path / "model.pt",
         model_config_path=cfg,
         overlay_dir=tmp_path / "overlays",
         request_timeout=5.0,
-        torch_threads=1,
-        detector_backend="ultralytics",
         max_dicom_bytes=20 * 1024 * 1024,
         log_level="INFO",
     )
@@ -112,10 +102,6 @@ def mocked() -> Iterator[responses.RequestsMock]:
 @pytest.fixture
 def auth() -> dict[str, str]:
     return {"X-Service-Key": SERVICE_KEY}
-
-
-def stub_settings(settings: Settings) -> Settings:
-    return replace(settings, detector_backend="stub")
 
 
 def blank(h: int = 64, w: int = 64) -> UInt8Array:

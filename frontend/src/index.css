@@ -1,1 +1,28 @@
 @import 'tailwindcss';
+
+/* Accessibility mode (B4.4). Tailwind sizes are in rem, so the root size scales the UI. */
+html.a11y-large {
+  font-size: 118.75%;
+}
+html.a11y-contrast body {
+  filter: contrast(1.35);
+}
+html.a11y-contrast :is(p, span, td, label, li) {
+  color: #0f172a;
+}
+:focus-visible {
+  outline: 3px solid #1d4ed8;
+  outline-offset: 2px;
+}
+.skip-link {
+  position: absolute;
+  left: -9999px;
+}
+.skip-link:focus {
+  left: 1rem;
+  top: 1rem;
+  z-index: 50;
+  background: #fff;
+  padding: 0.5rem 1rem;
+  border-radius: 0.5rem;
+}

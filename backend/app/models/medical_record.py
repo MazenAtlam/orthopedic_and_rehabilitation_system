@@ -1,16 +1,19 @@
 """Musculoskeletal encounter model for F06."""
 
-from datetime import date
-from typing import TYPE_CHECKING
+from datetime import date, datetime
+from typing import TYPE_CHECKING, Any
 
 from sqlalchemy import (
+    JSON,
     Date,
+    DateTime,
     ForeignKey,
     Identity,
     Integer,
     String,
     Text,
     UniqueConstraint,
+    func,
 )
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
@@ -55,6 +58,8 @@ class MedicalRecord(Base):
         nullable=False,
     )
     notes: Mapped[str | None] = mapped_column(Text, nullable=True)
+    # B3.3 optimistic concurrency: an edit must name the version it started from.
+    version: Mapped[int] = mapped_column(Integer, nullable=False, server_default="1")
 
     patient: Mapped["Patient"] = relationship(
         back_populates="medical_records", foreign_keys=[patient_id]
@@ -77,3 +82,29 @@ class MedicalRecord(Base):
             f"<MedicalRecord(record_id={self.record_id!r}, "
             f"visit_date={self.visit_date!r})>"
         )
+
+
+class MedicalRecordVersion(Base):
+    """B3.2 record versioning: the state of a record before each change."""
+
+    __tablename__ = "medical_record_version"
+    __table_args__ = (
+        UniqueConstraint("record_id", "version", name="medical_record_version_key"),
+    )
+
+    version_id: Mapped[int] = mapped_column(Integer, Identity(), primary_key=True)
+    record_id: Mapped[int] = mapped_column(
+        Integer,
+        ForeignKey("medical_record.record_id", ondelete="RESTRICT"),
+        nullable=False,
+        index=True,
+    )
+    version: Mapped[int] = mapped_column(Integer, nullable=False)
+    snapshot: Mapped[dict[str, Any]] = mapped_column(JSON, nullable=False)
+    change_kind: Mapped[str] = mapped_column(String(20), nullable=False)
+    changed_by: Mapped[int] = mapped_column(
+        Integer, ForeignKey("user.user_id", ondelete="RESTRICT"), nullable=False
+    )
+    changed_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=func.now()
+    )

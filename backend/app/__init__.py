@@ -23,9 +23,6 @@ from app.config import (
 from app.errors import register_error_handlers
 from app.extensions import db, init_extensions
 from app.models import Base as _Base  # noqa: F401  (registers models in metadata)
-from scripts.demo_token import install_command as install_demo_token
-from scripts.load_icd10 import install_command as install_icd10
-from scripts.seed import install_command as install_seed
 
 __all__ = ["HealthcareApp", "JsonProvider", "create_app", "normalize_database_url"]
 
@@ -101,12 +98,44 @@ def create_app(
         app.extensions["ortho_db"] = db.engine
 
     app.register_blueprint(api_v1)
+
+    @app.after_request
+    def _send_hl7(response):  # type: ignore[no-untyped-def]
+        """Deliver HL7 messages queued by this request (after its commit)."""
+        from flask import g
+
+        ids = g.pop("hl7_dispatch", None)
+        if ids and response.status_code < 400:
+            from app.hl7.outbox import dispatch_pending, gateway
+
+            if gateway() is not None:
+                try:
+                    dispatch_pending(db.session, ids=ids)
+                except Exception:  # pragma: no cover - retried by the listener
+                    db.session.rollback()
+                    app.logger.exception("HL7 dispatch failed; it will be retried.")
+        return response
+
     for blueprint in (billing, reporting, fhir):
         app.register_blueprint(blueprint)
+    if app.config.get("LOCAL_VIEWER_GATEWAY"):
+        from app.api.local_viewer_gateway import local_viewer_gateway
+
+        app.register_blueprint(local_viewer_gateway)
+
+    from scripts.demo_data import install_command as install_demo_data
+    from scripts.demo_imaging import install_command as install_demo_imaging
+    from scripts.demo_token import install_command as install_demo_token
+    from scripts.simulate_hospital import install_command as install_simulation
+    from scripts.load_icd10 import install_command as install_icd10
+    from scripts.seed import install_command as install_seed
 
     install_seed(app)
     install_demo_token(app)
+    install_simulation(app)
     install_icd10(app)
+    install_demo_data(app)
+    install_demo_imaging(app)
 
     @app.get("/healthz")
     def healthz() -> dict[str, str]:

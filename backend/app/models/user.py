@@ -55,6 +55,12 @@ class User(Base):
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, server_default=func.now()
     )
+    # NULL until the owner clicks the emailed verification link. Accounts made
+    # by an administrator or the seed script count as verified on creation;
+    # self-registration and an email change set it back to NULL.
+    email_verified_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True, server_default=func.now()
+    )
 
     patient_profile: Mapped["Patient | None"] = relationship(
         back_populates="user", uselist=False, foreign_keys="Patient.user_id"

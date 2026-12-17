@@ -17,7 +17,8 @@ export function computePixelBoxes(
     return [];
   }
   return detections.map((box) => ({
-    label: `${box.label} ${Math.round(box.confidence * 100)}%`,
+    // C8 / D19: the box shows the finding only, never a confidence value.
+    label: box.label,
     x: box.x * width,
     y: box.y * height,
     w: box.w * width,

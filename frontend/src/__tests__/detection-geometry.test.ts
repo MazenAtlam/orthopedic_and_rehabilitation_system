@@ -10,7 +10,7 @@ describe('computePixelBoxes (F24 box convention)', () => {
   it('maps normalized top-left/size boxes to pixels at any display size', () => {
     const small = computePixelBoxes(detections, 400, 300);
     expect(small[0]).toEqual({
-      label: 'fracture 87%',
+      label: 'fracture',
       x: 0.41 * 400,
       y: 0.52 * 300,
       w: 0.12 * 400,
@@ -18,7 +18,7 @@ describe('computePixelBoxes (F24 box convention)', () => {
     });
     const large = computePixelBoxes(detections, 1600, 1200);
     expect(large[1]).toEqual({
-      label: 'fracture 55%',
+      label: 'fracture',
       x: 0.6 * 1600,
       y: 0.3 * 1200,
       w: 0.08 * 1600,

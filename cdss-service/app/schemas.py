@@ -86,7 +86,7 @@ class AnalyzeResponse(BaseModel):
             if NO_FRACTURE_REPORT_LINE not in self.report_text:
                 raise ValueError("report_text must say a fracture is not excluded")
             return self
-        match = POSITIVE_FINDING_RE.match(self.finding)
+        match = POSITIVE_FINDING_RE.fullmatch(self.finding)
         if match is None or int(match.group(1)) != n:
             raise ValueError("finding must be 'Possible fracture (N regions)' (D10)")
         expected_word = "region" if n == 1 else "regions"

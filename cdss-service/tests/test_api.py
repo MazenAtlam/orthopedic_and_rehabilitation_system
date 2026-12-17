@@ -164,20 +164,28 @@ def test_orthanc_down_during_download_is_502(
     assert client.post("/internal/analyze", headers=auth, json=BODY).status_code == 502
 
 
-def test_multi_instance_study_is_422(
+def test_multi_instance_study_uses_middle_slice(
     client: FlaskClient,
     auth: dict[str, str],
     mocked: responses.RequestsMock,
     detector: FakeDetector,
 ) -> None:
-    mocked.get(INSTANCES_URL, json=[{"ID": INSTANCE_ID}, {"ID": INSTANCE_ID_2}])
+    """CT/MR series: the middle slice by Instance Number is analysed."""
+    mocked.get(
+        INSTANCES_URL,
+        json=[
+            {"ID": INSTANCE_ID, "MainDicomTags": {"InstanceNumber": "1"}},
+            {"ID": INSTANCE_ID_2, "MainDicomTags": {"InstanceNumber": "2"}},
+        ],
+    )
+    mocked.post(
+        f"{ORTHANC}/instances/{INSTANCE_ID_2}/anonymize",
+        body=make_dicom_bytes(),
+        content_type="application/dicom",
+    )
     resp = client.post("/internal/analyze", headers=auth, json=BODY)
-    assert resp.status_code == 422
-    code, message = err(resp.get_json())
-    assert code == "UNSUPPORTED_IMAGE"
-    assert "Multi-image studies are not supported in v1" in message
-    assert detector.calls == []
-    assert all("/anonymize" not in str(c.request.url) for c in mocked.calls)
+    assert resp.status_code == 200, resp.get_json()
+    assert len(detector.calls) == 1
 
 
 def test_empty_study_is_422(
@@ -216,7 +224,7 @@ def test_file_too_large_is_422(
     ("dicom", "fragment"),
     [
         (b"this is not a dicom file at all", "not a DICOM"),
-        (make_dicom_bytes(modality="CT"), "modality"),
+        (make_dicom_bytes(modality="US"), "modality"),
         (make_dicom_bytes(NumberOfFrames=2), "Multi-frame"),
         (make_dicom_bytes(SamplesPerPixel=3), "grayscale"),
     ],

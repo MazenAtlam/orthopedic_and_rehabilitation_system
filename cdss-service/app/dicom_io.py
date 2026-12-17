@@ -9,8 +9,8 @@ Preprocessing, in order:
      evaluation (parity, A8). Anything else is min-max scaled to 0..255.
   4. Invert if MONOCHROME1.
   5. Replicate to 3 channels.
-No denoising, sharpening, resizing or ImageNet normalization; Ultralytics does
-the letterbox resize.
+No denoising, sharpening or normalization here; the fuzzy model (fuzzy_model.py)
+does its own resize and smoothing.
 """
 
 from __future__ import annotations
@@ -28,7 +28,7 @@ from pydicom.pixels.processing import apply_modality_lut, apply_voi_lut
 
 from app.errors import UnsupportedImage
 
-ALLOWED_MODALITIES = frozenset({"CR", "DX"})
+ALLOWED_MODALITIES = frozenset({"CR", "DX", "DR", "RG", "CT", "MR"})
 ALLOWED_PHOTOMETRIC = frozenset({"MONOCHROME1", "MONOCHROME2"})
 
 UInt8Array = npt.NDArray[np.uint8]
@@ -57,7 +57,8 @@ def validate(ds: Dataset) -> None:
     if modality not in ALLOWED_MODALITIES:
         shown = modality if modality.isalnum() and len(modality) <= 4 else "unknown"
         raise UnsupportedImage(
-            f"Unsupported modality '{shown}': only CR and DX radiographs are supported"
+            f"Unsupported modality '{shown}': "
+            "only radiographs (CR/DX), CT and MR are supported"
         )
     if "PixelData" not in ds:
         raise UnsupportedImage("The DICOM file has no pixel data")

@@ -5,6 +5,7 @@ from enum import Enum
 from typing import TYPE_CHECKING
 
 from sqlalchemy import (
+    Connection,
     Date,
     Enum as SqlEnum,
     ForeignKey,
@@ -12,6 +13,8 @@ from sqlalchemy import (
     Integer,
     String,
     Text,
+    event,
+    update,
 )
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
@@ -62,6 +65,9 @@ class Patient(Base):
     address: Mapped[str | None] = mapped_column(Text, nullable=True)
     national_id: Mapped[str | None] = mapped_column(String(20), nullable=True)
     emergency_contact: Mapped[str | None] = mapped_column(String(150), nullable=True)
+    # 2.30 Medical record number: permanent, never reused, independent of the
+    # demographics (names and phones change; the MRN does not).
+    mrn: Mapped[str | None] = mapped_column(String(20), nullable=True, unique=True)
 
     user: Mapped["User"] = relationship(
         back_populates="patient_profile", foreign_keys=[user_id]
@@ -86,3 +92,20 @@ class Patient(Base):
         return (
             f"<Patient(patient_id={self.patient_id!r}, full_name={self.full_name!r})>"
         )
+
+
+def mrn_for(patient_id: int) -> str:
+    return f"MRN{patient_id:07d}"
+
+
+@event.listens_for(Patient, "after_insert")
+def _assign_mrn(_mapper: object, connection: Connection, target: Patient) -> None:
+    """Give every new patient an MRN derived once from the new row's id."""
+    if target.mrn is None:
+        value = mrn_for(target.patient_id)
+        connection.execute(
+            update(Patient)
+            .where(Patient.__table__.c.patient_id == target.patient_id)
+            .values(mrn=value)
+        )
+        target.mrn = value

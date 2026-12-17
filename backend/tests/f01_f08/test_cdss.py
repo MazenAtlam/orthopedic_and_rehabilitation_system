@@ -374,8 +374,16 @@ def test_cdss_routes_analyze_visibility_review_and_fhir(
     result_body = analyzed.get_json()
     result_id = result_body["result_id"]
     assert result_body["review_status"] == "pending"
-    assert float(result_body["confidence"]) == pytest.approx(0.87)
+    # C7: the contract uses JSON numbers, never strings.
+    plain = json.loads(analyzed.get_data())  # stdlib parser: floats stay floats
+    assert isinstance(plain["confidence"], float)
+    assert plain["confidence"] == pytest.approx(0.87)
     assert len(result_body["detections"]) == 2
+    for box in plain["detections"]:
+        for key in ("confidence", "x", "y", "w", "h"):
+            assert isinstance(box[key], float), (key, box[key])
+    raw = analyzed.get_data(as_text=True)
+    assert '"confidence": "' not in raw and '"x": "' not in raw
     assert "overlay_path" not in result_body
     assert result_body["overlay_url"] == f"/api/v1/cdss-results/{result_id}/overlay"
 
@@ -1008,3 +1016,41 @@ def test_overlay_route_cannot_read_arbitrary_files(
         headers=doctor_hdr,
     )
     assert resp.data != b"not-an-overlay"
+
+
+def test_explanation_heatmap_is_staff_only(
+    app: Flask,
+    client: FlaskClient,
+    seed: SeedData,
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    """Bonus B2.4: the backend proxies the occlusion heatmap and serves its PNG."""
+    app.config["CDSS_OVERLAY_DIR"] = str(tmp_path)
+    scan = _create_scan(seed, study_uid="2.25.990199")
+    doctor_hdr = auth_headers(client, seed.doctor_email)
+    patient_hdr = auth_headers(client, seed.patient1_email)
+    created = _analyze(client, monkeypatch, doctor_hdr, scan.scan_id, TWO_BOX_RESPONSE)
+    rid = created["result_id"]
+    assert_error(
+        client.get(f"/api/v1/cdss-results/{rid}/explanation.png", headers=doctor_hdr),
+        404,
+        "not_found",
+    )
+
+    def fake_explain(sid: int, oid: str) -> dict[str, Any]:
+        (tmp_path / f"{sid}_{created['model_version']}_xai.png").write_bytes(PNG_MAGIC)
+        return {"scan_id": sid, "method": "occlusion-sensitivity", "explained": True}
+
+    monkeypatch.setattr(cdss_routes, "explain_study", fake_explain)
+    resp = client.post(f"/api/v1/cdss-results/{rid}/explanation", headers=doctor_hdr)
+    assert resp.status_code == 200, resp.get_json()
+    assert resp.get_json()["image_url"].endswith("/explanation.png")
+    png = client.get(f"/api/v1/cdss-results/{rid}/explanation.png", headers=doctor_hdr)
+    assert png.status_code == 200 and png.data == PNG_MAGIC
+    assert (
+        client.post(
+            f"/api/v1/cdss-results/{rid}/explanation", headers=patient_hdr
+        ).status_code
+        == 403
+    )

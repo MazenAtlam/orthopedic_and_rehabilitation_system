@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+from pathlib import Path
 from collections.abc import Mapping
 from datetime import timedelta
 from typing import Any, Final, cast
@@ -140,8 +141,36 @@ class BaseConfig:
     CDSS_TIMEOUT: int = _env_int("CDSS_TIMEOUT", 60)
     CDSS_OVERLAY_DIR: str = os.environ.get("CDSS_OVERLAY_DIR", "/data/cdss/overlays")
     ORTHANC_URL: str = os.environ.get("ORTHANC_URL", "http://orthanc:8042")
+    # HL7 v2.5 interface (M4). Messages are always logged in hl7_message; they
+    # are sent over MLLP only when a receiver (the hl7-gateway RIS/LIS) is set.
+    HL7_ENABLED: bool = _env_bool("HL7_ENABLED", True)
+    HL7_GATEWAY_HOST: str = os.environ.get("HL7_GATEWAY_HOST", "")
+    HL7_GATEWAY_PORT: int = int(os.environ.get("HL7_GATEWAY_PORT", "2575") or 0)
+    HL7_LISTEN_PORT: int = int(os.environ.get("HL7_LISTEN_PORT", "2576") or 0)
+    HL7_TIMEOUT_SECONDS: int = int(os.environ.get("HL7_TIMEOUT_SECONDS", "3") or 3)
+    # Serve /ohif and /dicom-web from Flask (cookie-checked) when there is no Nginx.
+    LOCAL_VIEWER_GATEWAY: bool = _env_bool("LOCAL_VIEWER_GATEWAY", False)
     ORTHANC_USER: str = os.environ.get("ORTHANC_USER", "orthanc")
     ORTHANC_PASSWORD: str = os.environ.get("ORTHANC_PASSWORD", "orthanc")
+
+    # Account email (verification and password-reset links).
+    FRONTEND_URL: str = os.environ.get("FRONTEND_URL", "http://localhost:5173")
+    EMAIL_VERIFICATION_REQUIRED: bool = _env_bool("EMAIL_VERIFICATION_REQUIRED", True)
+    ACCOUNT_TOKEN_MINUTES: int = _env_int("ACCOUNT_TOKEN_MINUTES", 30)
+    MAIL_FROM: str = os.environ.get(
+        "MAIL_FROM", "OrthoRehab HCIS <no-reply@hcis.local>"
+    )
+    MAIL_OUTBOX_DIR: str = os.environ.get(
+        "MAIL_OUTBOX_DIR",
+        str(Path(__file__).resolve().parents[2] / "var" / "outbox"),
+    )
+    # Optional real delivery. Leave SMTP_HOST empty to use only the outbox.
+    SMTP_HOST: str = os.environ.get("SMTP_HOST", "")
+    SMTP_PORT: int = _env_int("SMTP_PORT", 587)
+    SMTP_USER: str = os.environ.get("SMTP_USER", "")
+    SMTP_PASSWORD: str = os.environ.get("SMTP_PASSWORD", "")
+    SMTP_STARTTLS: bool = _env_bool("SMTP_STARTTLS", True)
+    SMTP_SSL: bool = _env_bool("SMTP_SSL", False)
 
 
 class DevelopmentConfig(BaseConfig):
@@ -160,6 +189,9 @@ class TestingConfig(BaseConfig):
     JWT_COOKIE_SECURE = False
     JWT_COOKIE_CSRF_PROTECT = False
     RATELIMIT_ENABLED = False
+    MAIL_OUTBOX_DIR = ""
+    SMTP_HOST = ""
+    HL7_GATEWAY_HOST = ""
 
 
 class ProductionConfig(BaseConfig):
@@ -213,6 +245,13 @@ def validate_config(config: Mapping[str, Any]) -> None:
     ):
         raise RuntimeError(
             "JWT_SECRET_KEY must be a unique value of at least 32 bytes."
+        )
+    if app_env == "production" and config.get("LOCAL_VIEWER_GATEWAY"):
+        raise RuntimeError(
+            (
+                "LOCAL_VIEWER_GATEWAY is for local development; "
+                "use the Nginx gateway in production."
+            )
         )
 
     for key in (

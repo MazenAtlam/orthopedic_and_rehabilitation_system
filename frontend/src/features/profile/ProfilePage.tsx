@@ -8,7 +8,21 @@ import { useAuthStore } from '../../store/authStore';
 import type { ProfileResponse, ProfileUpdatePayload } from '../../types';
 import { todayIsoDate } from '../../utils/dates';
 import { formatDate } from '../../utils/formatters';
-import { PatientImagingPanel } from '../imaging/PatientImagingPanel';
+import { FieldError } from '../../components/ui/FieldError';
+import {
+  EMAIL_PLACEHOLDER,
+  PHONE_PLACEHOLDER,
+  collectErrors,
+  validateAddress,
+  validateBirthDate,
+  validateEmail,
+  validateEmergencyContact,
+  validateFullName,
+  validateNationalId,
+  validatePhone,
+  validateText,
+  fieldClass,
+} from '../../utils/validation';
 
 type FormState = {
   email: string;
@@ -41,6 +55,39 @@ function toForm(data: ProfileResponse): FormState {
     emergency_contact: p?.emergency_contact ?? '',
     specialty: s?.specialty ?? '',
   };
+}
+
+type FieldErrors = Partial<Record<keyof FormState, string>>;
+
+function validateProfileForm(form: FormState, data: ProfileResponse): FieldErrors {
+  const emailChanged = form.email.trim().toLowerCase() !== data.user.email.toLowerCase();
+  const common = {
+    email: validateEmail(form.email),
+    current_password:
+      emailChanged && !form.current_password
+        ? 'Enter your current password to change the email.'
+        : null,
+  };
+  if (data.patient) {
+    return collectErrors({
+      ...common,
+      full_name: validateFullName(form.full_name),
+      birth_date: validateBirthDate(form.birth_date),
+      phone: validatePhone(form.phone),
+      national_id: validateNationalId(form.national_id, form.birth_date),
+      emergency_contact: validateEmergencyContact(form.emergency_contact),
+      address: validateAddress(form.address),
+    });
+  }
+  if (data.staff) {
+    return collectErrors({
+      ...common,
+      full_name: validateFullName(form.full_name),
+      phone: validatePhone(form.phone),
+      specialty: validateText(form.specialty, 'Specialty', { max: 100 }),
+    });
+  }
+  return collectErrors(common);
 }
 
 const orNull = (value: string): string | null => (value.trim() ? value.trim() : null);
@@ -87,6 +134,8 @@ export const ProfilePage: React.FC = () => {
   const [form, setForm] = useState<FormState | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
+  const [fieldErrors, setFieldErrors] = useState<FieldErrors>({});
+  const [submitted, setSubmitted] = useState(false);
 
   const profileQuery = useQuery({
     queryKey: ['profile'],
@@ -124,19 +173,29 @@ export const ProfilePage: React.FC = () => {
   const editing = form !== null;
   const emailChanged = editing && form.email.trim().toLowerCase() !== data.user.email.toLowerCase();
   const set = <K extends keyof FormState>(key: K, value: FormState[K]) =>
-    setForm((prev) => (prev ? { ...prev, [key]: value } : prev));
+    setForm((prev) => {
+      if (!prev) return prev;
+      const next = { ...prev, [key]: value };
+      // After the first submit attempt, re-check on every keystroke.
+      if (submitted) setFieldErrors(validateProfileForm(next, data));
+      return next;
+    });
+  const errorProps = (key: keyof FormState, id: string) => ({
+    'aria-invalid': Boolean(fieldErrors[key]) || undefined,
+    'aria-describedby': fieldErrors[key] ? `${id}-error` : undefined,
+  });
+  const cls = (key: keyof FormState) => fieldClass(inputClass, Boolean(fieldErrors[key]));
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     if (!form) return;
     setError(null);
     setNotice(null);
-    if (emailChanged && !form.current_password) {
-      setError('Enter your current password to change the email.');
-      return;
-    }
-    if (data.patient && form.birth_date > todayIsoDate()) {
-      setError('Date of birth cannot be in the future.');
+    setSubmitted(true);
+    const errors = validateProfileForm(form, data);
+    setFieldErrors(errors);
+    if (Object.keys(errors).length > 0) {
+      setError('Please fix the highlighted fields.');
       return;
     }
     saveMutation.mutate(buildPayload(form, data));
@@ -163,6 +222,8 @@ export const ProfilePage: React.FC = () => {
             onClick={() => {
               setNotice(null);
               setError(null);
+              setFieldErrors({});
+              setSubmitted(false);
               setForm(toForm(data));
             }}
             className="flex items-center gap-2 bg-blue-600 hover:bg-blue-700 text-white px-4 py-2.5 rounded-lg text-sm font-medium transition"
@@ -227,6 +288,7 @@ export const ProfilePage: React.FC = () => {
         </div>
       ) : (
         <form
+          noValidate
           onSubmit={handleSubmit}
           className="bg-white rounded-xl border border-slate-200 p-6 space-y-4"
           aria-label="Edit profile"
@@ -243,10 +305,13 @@ export const ProfilePage: React.FC = () => {
                 id="profile-email"
                 type="email"
                 required
+                placeholder={EMAIL_PLACEHOLDER}
                 value={form.email}
                 onChange={(e) => set('email', e.target.value)}
-                className={inputClass}
+                className={cls('email')}
+                {...errorProps('email', 'profile-email')}
               />
+              <FieldError id="profile-email-error" message={fieldErrors.email} />
             </div>
             {emailChanged && (
               <div>
@@ -261,7 +326,12 @@ export const ProfilePage: React.FC = () => {
                   autoComplete="current-password"
                   value={form.current_password}
                   onChange={(e) => set('current_password', e.target.value)}
-                  className={inputClass}
+                  className={cls('current_password')}
+                  {...errorProps('current_password', 'profile-current-password')}
+                />
+                <FieldError
+                  id="profile-current-password-error"
+                  message={fieldErrors.current_password}
                 />
               </div>
             )}
@@ -280,8 +350,10 @@ export const ProfilePage: React.FC = () => {
                   maxLength={150}
                   value={form.full_name}
                   onChange={(e) => set('full_name', e.target.value)}
-                  className={inputClass}
+                  className={cls('full_name')}
+                  {...errorProps('full_name', 'profile-name')}
                 />
+                <FieldError id="profile-name-error" message={fieldErrors.full_name} />
               </div>
             )}
             {(data.patient || data.staff) && (
@@ -295,11 +367,15 @@ export const ProfilePage: React.FC = () => {
                 <input
                   id="profile-phone"
                   type="tel"
+                  inputMode="numeric"
                   maxLength={20}
+                  placeholder={PHONE_PLACEHOLDER}
                   value={form.phone}
                   onChange={(e) => set('phone', e.target.value)}
-                  className={inputClass}
+                  className={cls('phone')}
+                  {...errorProps('phone', 'profile-phone')}
                 />
+                <FieldError id="profile-phone-error" message={fieldErrors.phone} />
               </div>
             )}
 
@@ -319,8 +395,10 @@ export const ProfilePage: React.FC = () => {
                     max={todayIsoDate()}
                     value={form.birth_date}
                     onChange={(e) => set('birth_date', e.target.value)}
-                    className={inputClass}
+                    className={cls('birth_date')}
+                    {...errorProps('birth_date', 'profile-dob')}
                   />
+                  <FieldError id="profile-dob-error" message={fieldErrors.birth_date} />
                 </div>
                 <div>
                   <label
@@ -348,11 +426,15 @@ export const ProfilePage: React.FC = () => {
                   </label>
                   <input
                     id="profile-national-id"
-                    maxLength={20}
+                    inputMode="numeric"
+                    maxLength={14}
+                    placeholder="14 digits"
                     value={form.national_id}
                     onChange={(e) => set('national_id', e.target.value)}
-                    className={inputClass}
+                    className={cls('national_id')}
+                    {...errorProps('national_id', 'profile-national-id')}
                   />
+                  <FieldError id="profile-national-id-error" message={fieldErrors.national_id} />
                 </div>
                 <div>
                   <label
@@ -364,9 +446,15 @@ export const ProfilePage: React.FC = () => {
                   <input
                     id="profile-emergency"
                     maxLength={150}
+                    placeholder="Name - 01XXXXXXXXX"
                     value={form.emergency_contact}
                     onChange={(e) => set('emergency_contact', e.target.value)}
-                    className={inputClass}
+                    className={cls('emergency_contact')}
+                    {...errorProps('emergency_contact', 'profile-emergency')}
+                  />
+                  <FieldError
+                    id="profile-emergency-error"
+                    message={fieldErrors.emergency_contact}
                   />
                 </div>
                 <div className="sm:col-span-2">
@@ -382,8 +470,10 @@ export const ProfilePage: React.FC = () => {
                     maxLength={500}
                     value={form.address}
                     onChange={(e) => set('address', e.target.value)}
-                    className={inputClass}
+                    className={cls('address')}
+                    {...errorProps('address', 'profile-address')}
                   />
+                  <FieldError id="profile-address-error" message={fieldErrors.address} />
                 </div>
               </>
             )}
@@ -401,8 +491,10 @@ export const ProfilePage: React.FC = () => {
                   maxLength={100}
                   value={form.specialty}
                   onChange={(e) => set('specialty', e.target.value)}
-                  className={inputClass}
+                  className={cls('specialty')}
+                  {...errorProps('specialty', 'profile-specialty')}
                 />
+                <FieldError id="profile-specialty-error" message={fieldErrors.specialty} />
               </div>
             )}
           </div>
@@ -418,6 +510,7 @@ export const ProfilePage: React.FC = () => {
               onClick={() => {
                 setForm(null);
                 setError(null);
+                setFieldErrors({});
               }}
               className="flex items-center gap-1.5 px-4 py-2 text-sm text-slate-600 hover:bg-slate-100 rounded-lg"
             >
@@ -433,12 +526,6 @@ export const ProfilePage: React.FC = () => {
             </button>
           </div>
         </form>
-      )}
-
-      {data.patient && (
-        <section aria-label="My imaging studies">
-          <PatientImagingPanel patientId={data.patient.patient_id} title="My Imaging Studies" />
-        </section>
       )}
     </div>
   );

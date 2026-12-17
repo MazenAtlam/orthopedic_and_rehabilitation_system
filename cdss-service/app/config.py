@@ -2,14 +2,12 @@
 
 from __future__ import annotations
 
-import hashlib
 import json
 import os
 import re
 from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
@@ -19,8 +17,6 @@ MODEL_VERSION_PATTERN = r"^[A-Za-z0-9.-]+$"
 MODEL_VERSION_RE = re.compile(MODEL_VERSION_PATTERN)
 MIN_SERVICE_KEY_LENGTH = 32
 
-DetectorBackend = Literal["ultralytics", "stub"]
-
 
 @dataclass(frozen=True)
 class Settings:
@@ -28,12 +24,9 @@ class Settings:
     orthanc_username: str | None
     orthanc_password: str | None
     service_key: str
-    model_path: Path
     model_config_path: Path
     overlay_dir: Path
     request_timeout: float
-    torch_threads: int
-    detector_backend: DetectorBackend
     max_dicom_bytes: int
     log_level: str
 
@@ -52,23 +45,16 @@ class Settings:
                 f"{MIN_SERVICE_KEY_LENGTH} characters long"
             )
 
-        backend = e.get("CDSS_DETECTOR_BACKEND", "ultralytics")
-        if backend not in ("ultralytics", "stub"):
-            raise ConfigError("CDSS_DETECTOR_BACKEND must be 'ultralytics' or 'stub'")
-
         return cls(
             orthanc_url=e.get("ORTHANC_URL", "http://orthanc:8042").rstrip("/"),
             orthanc_username=e.get("ORTHANC_USERNAME") or None,
             orthanc_password=e.get("ORTHANC_PASSWORD") or None,
             service_key=key,
-            model_path=Path(e.get("CDSS_MODEL_PATH", "/app/models/model.pt")),
             model_config_path=Path(
                 e.get("CDSS_MODEL_CONFIG", "/app/models/config.json")
             ),
             overlay_dir=Path(e.get("CDSS_OVERLAY_DIR", "/data/cdss/overlays")),
             request_timeout=_positive_float(e, "CDSS_REQUEST_TIMEOUT", 30.0),
-            torch_threads=int(_positive_float(e, "CDSS_TORCH_THREADS", 2)),
-            detector_backend=backend,  # type: ignore[arg-type]
             max_dicom_bytes=int(
                 _positive_float(e, "CDSS_MAX_DICOM_MB", 100) * 1024 * 1024
             ),
@@ -100,11 +86,8 @@ class ModelConfig(BaseModel):
     model_config = ConfigDict(extra="allow", frozen=True, protected_namespaces=())
 
     model_version: str = Field(pattern=MODEL_VERSION_PATTERN, max_length=64)
-    weights_sha256: str = Field(pattern=r"^[0-9a-f]{64}$")
-    imgsz: int = Field(ge=32, le=4096)
     class_names: list[str] = Field(min_length=1)
     conf_threshold: float = Field(gt=0.0, lt=1.0)
-    nms_iou: float = Field(gt=0.0, le=1.0)
     max_det: int = Field(ge=1, le=300)
 
 
@@ -119,23 +102,3 @@ def load_model_config(path: Path) -> ModelConfig:
         return ModelConfig.model_validate(raw)
     except ValidationError as exc:
         raise ConfigError(f"Model config is invalid: {exc}") from exc
-
-
-def sha256_file(path: Path, chunk_size: int = 1 << 20) -> str:
-    digest = hashlib.sha256()
-    with path.open("rb") as fh:
-        for chunk in iter(lambda: fh.read(chunk_size), b""):
-            digest.update(chunk)
-    return digest.hexdigest()
-
-
-def verify_weights(path: Path, expected_sha256: str) -> None:
-    """Refuse to start if the weights file is missing or not the one in config.json."""
-    if not path.is_file():
-        raise ConfigError(f"Model weights not found: {path}")
-    actual = sha256_file(path)
-    if actual != expected_sha256:
-        raise ConfigError(
-            "Model weights SHA-256 mismatch: config.json expects "
-            f"{expected_sha256}, file has {actual}. Refusing to start."
-        )

@@ -106,6 +106,20 @@ class Invoice(Base):
         ForeignKey("icd10_code.code", ondelete="RESTRICT"),
         nullable=True,
     )
+    # SB1.10: an invoice linked to a diagnosis still being coded is on billing hold.
+    diagnosis_id: Mapped[int | None] = mapped_column(
+        Integer,
+        ForeignKey("encounter_diagnosis.diagnosis_id", ondelete="RESTRICT"),
+        nullable=True,
+        index=True,
+    )
+    # 2.14 / 4.4: the payer that covers part of this invoice.
+    coverage_id: Mapped[int | None] = mapped_column(
+        Integer,
+        ForeignKey("insurance_coverage.coverage_id", ondelete="RESTRICT"),
+        nullable=True,
+        index=True,
+    )
     issue_date: Mapped[date] = mapped_column(Date, nullable=False, index=True)
     due_date: Mapped[date] = mapped_column(Date, nullable=False)
     total_amount: Mapped[Decimal] = mapped_column(Numeric(10, 2), nullable=False)
@@ -226,3 +240,34 @@ class Payment(Base):
 
     def __repr__(self) -> str:
         return f"<Payment(payment_id={self.payment_id!r}, amount={self.amount!r})>"
+
+
+class InsuranceCoverage(Base):
+    """A patient's insurance policy (2.14, 4.4): payer, member id and share."""
+
+    __tablename__ = "insurance_coverage"
+    __table_args__ = (
+        CheckConstraint(
+            "coverage_percent >= 0 AND coverage_percent <= 100",
+            name="insurance_coverage_percent_range",
+        ),
+        CheckConstraint(
+            "valid_to IS NULL OR valid_to >= valid_from",
+            name="insurance_coverage_dates",
+        ),
+    )
+
+    coverage_id: Mapped[int] = mapped_column(Integer, Identity(), primary_key=True)
+    patient_id: Mapped[int] = mapped_column(
+        Integer,
+        ForeignKey("patient.patient_id", ondelete="RESTRICT"),
+        nullable=False,
+        index=True,
+    )
+    payer_name: Mapped[str] = mapped_column(String(120), nullable=False)
+    member_id: Mapped[str] = mapped_column(String(40), nullable=False)
+    plan_name: Mapped[str | None] = mapped_column(String(80), nullable=True)
+    coverage_percent: Mapped[Decimal] = mapped_column(Numeric(5, 2), nullable=False)
+    valid_from: Mapped[date] = mapped_column(Date, nullable=False)
+    valid_to: Mapped[date | None] = mapped_column(Date, nullable=True)
+    active: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default="true")

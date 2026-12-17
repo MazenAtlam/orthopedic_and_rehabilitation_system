@@ -11,10 +11,10 @@ an anonymized copy itself (see ``app/services/cdss_client.py``, plan B5).
 from __future__ import annotations
 
 import base64
+import http.client
 import json
 import re
-import urllib.error
-import urllib.request
+import urllib.parse
 from dataclasses import dataclass
 from datetime import date
 from io import BytesIO
@@ -38,6 +38,7 @@ class DicomSummary:
     modality: str | None
     body_part: str | None
     study_date: date | None
+    accession_number: str | None = None
 
 
 def _tag_text(dataset: Any, keyword: str, limit: int) -> str | None:
@@ -84,6 +85,7 @@ def inspect_dicom(payload: bytes, filename: str = "file") -> DicomSummary:
         modality=_tag_text(dataset, "Modality", 10),
         body_part=_tag_text(dataset, "BodyPartExamined", 50),
         study_date=study_date,
+        accession_number=_tag_text(dataset, "AccessionNumber", 16),
     )
 
 
@@ -93,6 +95,9 @@ class PacsClient(Protocol):
 
     def study_instance_ids(self, orthanc_study_id: str) -> list[str]:
         """Return Orthanc instance ids of a study, ordered by instance number."""
+
+    def instance_file(self, instance_id: str) -> bytes:
+        """Return the original DICOM file of one instance."""
 
 
 class _HttpClient:
@@ -122,46 +127,69 @@ class _HttpClient:
         content_type: str | None = None,
         accept: str = "application/json",
     ) -> bytes:
-        request = urllib.request.Request(
-            f"{self.base_url}{path}", data=data, method=method
+        """Send one request on a keep-alive connection, retrying a reset once.
+
+        urllib always sends "Connection: close", and Orthanc for Windows then
+        sometimes resets the socket before a large reply is complete.
+        """
+        base = urllib.parse.urlsplit(self.base_url)
+        conn_cls = (
+            http.client.HTTPSConnection
+            if base.scheme == "https"
+            else http.client.HTTPConnection
         )
-        request.add_header("Accept", accept)
+        headers = {"Accept": accept}
         if content_type:
-            request.add_header("Content-Type", content_type)
+            headers["Content-Type"] = content_type
         if self.auth_header:
-            request.add_header("Authorization", self.auth_header)
-        try:
-            with urllib.request.urlopen(  # noqa: S310 - fixed internal URL
-                request, timeout=self.timeout
-            ) as response:
-                return bytes(response.read())
-        except urllib.error.HTTPError as exc:
+            headers["Authorization"] = self.auth_header
+        for attempt in range(2):
+            conn = conn_cls(
+                base.hostname or "127.0.0.1", base.port, timeout=self.timeout
+            )
+            try:
+                conn.request(
+                    method,
+                    f"{base.path.rstrip('/')}{path}",
+                    body=data,
+                    headers=headers,
+                )
+                reply = conn.getresponse()
+                body = reply.read()
+            except (OSError, http.client.HTTPException) as exc:
+                if attempt == 0 and method == "GET":
+                    continue
+                raise ApiError(
+                    503,
+                    f"{self.service}_unavailable",
+                    f"The {self.service} cannot be reached. Start the imaging "
+                    "profile.",
+                ) from exc
+            finally:
+                conn.close()
+            if reply.status < 400:
+                return bytes(body)
             detail = ""
             try:
-                detail = json.loads(exc.read() or b"{}").get("error", "")
+                detail = json.loads(body or b"{}").get("error", "")
             except (ValueError, AttributeError):
                 detail = ""
-            if exc.code in (400, 415, 422):
+            if reply.status in (400, 415, 422):
                 raise ApiError(
                     422,
                     "invalid_dicom",
                     detail or f"The {self.service} rejected the DICOM data.",
-                ) from exc
-            if exc.code == 503:
+                )
+            if reply.status == 503:
                 raise ApiError(
                     503,
                     f"{self.service}_unavailable",
                     detail or f"The {self.service} is not ready.",
-                ) from exc
+                )
             raise ApiError(
                 502, f"{self.service}_error", f"The {self.service} returned an error."
-            ) from exc
-        except (urllib.error.URLError, TimeoutError, OSError) as exc:
-            raise ApiError(
-                503,
-                f"{self.service}_unavailable",
-                f"The {self.service} cannot be reached. Start the imaging profile.",
-            ) from exc
+            )
+        raise AssertionError("unreachable")  # pragma: no cover
 
     def json(self, method: str, path: str, **kwargs: Any) -> Any:
         raw = self.request(method, path, **kwargs)
@@ -209,6 +237,33 @@ class OrthancClient(_HttpClient):
                 return 0, str(item.get("ID"))
 
         return [str(item["ID"]) for item in sorted(items, key=order) if "ID" in item]
+
+    def list_studies(self) -> list[dict[str, Any]]:
+        """B3.5: every study Orthanc holds, with its UID and instance count."""
+        items = self.json("GET", "/studies?expand")
+        if not isinstance(items, list):
+            raise ApiError(502, "pacs_error", "Invalid Orthanc study list.")
+        out = []
+        for item in items:
+            study_id = str(item.get("ID", ""))
+            instances = self.json("GET", f"/studies/{study_id}/instances")
+            out.append(
+                {
+                    "id": study_id,
+                    "study_uid": (item.get("MainDicomTags") or {}).get(
+                        "StudyInstanceUID"
+                    ),
+                    "instances": len(instances) if isinstance(instances, list) else 0,
+                }
+            )
+        return out
+
+    def instance_file(self, instance_id: str) -> bytes:
+        if not re.fullmatch(r"[0-9a-f-]{1,64}", instance_id):
+            raise ApiError(404, "not_found", "Instance not found in the PACS.")
+        return self.request(
+            "GET", f"/instances/{instance_id}/file", accept="application/dicom"
+        )
 
 
 def pacs_client() -> PacsClient:

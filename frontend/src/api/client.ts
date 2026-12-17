@@ -26,6 +26,38 @@ apiClient.interceptors.request.use((config) => {
   return config;
 });
 
+// Fetch streams and ordinary requests may expire together. Share one refresh
+// and never restore a session that was closed while the request was in flight.
+let pending: { token: string | null; request: Promise<string> } | undefined;
+
+export function refreshSession(token: string | null): Promise<string> {
+  if (pending?.token === token) return pending.request;
+  const request = axios
+    .post(`${API_BASE_URL}/auth/refresh`, {}, { withCredentials: true })
+    .then(({ data }) => {
+      const state = useAuthStore.getState();
+      if (state.accessToken !== token) throw new Error('Session changed');
+      if (!data.access_token || data.access_token === token) throw new Error('Invalid refresh');
+      if (data.user) state.login(data.user, data.access_token);
+      else state.setAccessToken(data.access_token);
+      return data.access_token as string;
+    })
+    .catch((error) => {
+      if (
+        useAuthStore.getState().accessToken === token &&
+        [401, 403, 422].includes(error.response?.status)
+      ) {
+        useAuthStore.getState().logout();
+      }
+      throw error;
+    })
+    .finally(() => {
+      if (pending?.request === request) pending = undefined;
+    });
+  pending = { token, request };
+  return request;
+}
+
 apiClient.interceptors.response.use(
   (response) => response,
   async (error) => {
@@ -41,17 +73,15 @@ apiClient.interceptors.response.use(
     ) {
       originalRequest._retry = true;
       try {
-        const res = await axios.post(`${API_BASE_URL}/auth/refresh`, {}, { withCredentials: true });
-        const newAccessToken: string = res.data.access_token;
-        if (res.data.user) {
-          useAuthStore.getState().login(res.data.user, newAccessToken);
-        } else {
-          useAuthStore.getState().setAccessToken(newAccessToken);
+        const token = useAuthStore.getState().accessToken;
+        if (token && originalRequest.headers.Authorization !== `Bearer ${token}`) {
+          return Promise.reject(error);
         }
+        const newAccessToken = await refreshSession(token);
         originalRequest.headers.Authorization = `Bearer ${newAccessToken}`;
         return apiClient(originalRequest);
       } catch {
-        useAuthStore.getState().logout();
+        return Promise.reject(error);
       }
     }
     return Promise.reject(error);

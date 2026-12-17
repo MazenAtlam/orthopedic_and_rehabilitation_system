@@ -17,6 +17,7 @@ from sqlalchemy import (
     ForeignKeyConstraint,
     Identity,
     Integer,
+    LargeBinary,
     String,
     Text,
     func,
@@ -40,6 +41,10 @@ class AnnotationType(str, Enum):
     angle = "angle"
     note = "note"
     bbox = "bbox"
+    area = "area"
+    rectangle = "rectangle"
+    ellipse = "ellipse"
+    freehand = "freehand"
 
 
 class ReviewStatus(str, Enum):
@@ -55,6 +60,11 @@ class Scan(Base):
 
     __tablename__ = "scan"
     __table_args__ = (
+        CheckConstraint(
+            "(archived_at IS NULL AND archived_by IS NULL) OR "
+            "(archived_at IS NOT NULL AND archived_by IS NOT NULL)",
+            name="scan_archive_has_actor",
+        ),
         ForeignKeyConstraint(
             ["record_id", "patient_id"],
             ["medical_record.record_id", "medical_record.patient_id"],
@@ -87,6 +97,16 @@ class Scan(Base):
     )
     uploaded_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, server_default=func.now()
+    )
+    # Soft removal by a doctor: the study leaves every list and viewer, while
+    # the Orthanc original, CDSS results and audit trail are kept.
+    archived_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+    archived_by: Mapped[int | None] = mapped_column(
+        Integer,
+        ForeignKey("staff.staff_id", ondelete="RESTRICT"),
+        nullable=True,
     )
 
     patient: Mapped["Patient"] = relationship(
@@ -213,3 +233,46 @@ class Annotation(Base):
 
     def __repr__(self) -> str:
         return f"<Annotation(annotation_id={self.annotation_id!r}, type={self.type!r})>"
+
+
+class KeyImage(Base):
+    """An annotated image saved from the viewer into the patient record (B2).
+
+    The PNG is the rendered view with the clinician's measurements drawn on
+    it. It is linked to the study and, when the study belongs to a visit, to
+    that medical record.
+    """
+
+    __tablename__ = "key_image"
+    __table_args__ = (
+        CheckConstraint("length(image_png) > 0", name="key_image_not_empty"),
+    )
+
+    key_image_id: Mapped[int] = mapped_column(Integer, Identity(), primary_key=True)
+    scan_id: Mapped[int] = mapped_column(
+        Integer,
+        ForeignKey("scan.scan_id", ondelete="RESTRICT"),
+        nullable=False,
+        index=True,
+    )
+    record_id: Mapped[int | None] = mapped_column(
+        Integer,
+        ForeignKey("medical_record.record_id", ondelete="RESTRICT"),
+        nullable=True,
+    )
+    created_by: Mapped[int] = mapped_column(
+        Integer,
+        ForeignKey("staff.staff_id", ondelete="RESTRICT"),
+        nullable=False,
+    )
+    title: Mapped[str] = mapped_column(String(150), nullable=False)
+    note: Mapped[str | None] = mapped_column(Text, nullable=True)
+    image_png: Mapped[bytes] = mapped_column(LargeBinary, nullable=False)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=func.now()
+    )
+
+    def __repr__(self) -> str:
+        return (
+            f"<KeyImage(key_image_id={self.key_image_id!r}, scan_id={self.scan_id!r})>"
+        )

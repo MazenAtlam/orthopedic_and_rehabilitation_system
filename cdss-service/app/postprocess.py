@@ -80,11 +80,34 @@ def build_finding(n_boxes: int) -> str:
     return f"Possible fracture ({n_boxes} {'region' if n_boxes == 1 else 'regions'})"
 
 
-def build_report_text(n_boxes: int) -> str:
+def build_report_text(
+    n_boxes: int,
+    probability: float | None = None,
+    memberships: dict[str, float] | None = None,
+) -> str:
     if n_boxes == 0:
-        return f"{REPORT_PREFIX} {NO_FRACTURE_REPORT_LINE}"
-    noun = "region" if n_boxes == 1 else "regions"
-    return f"{REPORT_PREFIX} Possible fracture in {n_boxes} {noun}."
+        lines = [f"{REPORT_PREFIX} {NO_FRACTURE_REPORT_LINE}"]
+    else:
+        noun = "region" if n_boxes == 1 else "regions"
+        lines = [f"{REPORT_PREFIX} Possible fracture in {n_boxes} {noun}."]
+    if probability is not None:
+        lines.append(f"Fracture probability: {round(probability * 100)}%.")
+    if memberships:
+        labels = {
+            "gap": "cortical gap",
+            "edges": "edge strength",
+            "texture": "trabecular irregularity",
+            "bone": "bone coverage",
+        }
+        parts = [
+            f"{labels[key]} {round(value * 100)}%"
+            for key, value in memberships.items()
+            if key in labels
+        ]
+        lines.append(
+            "Fuzzy rule inputs at the strongest region: " + ", ".join(parts) + "."
+        )
+    return "\n".join(lines)
 
 
 def build_result(
@@ -93,6 +116,8 @@ def build_result(
     detections: list[Detection],
     width: int,
     height: int,
+    probability: float | None = None,
+    memberships: dict[str, float] | None = None,
 ) -> AnalyzeResponse:
     n = len(detections)
     return AnalyzeResponse(
@@ -103,5 +128,5 @@ def build_result(
         detections=detections,
         image_width=width,
         image_height=height,
-        report_text=build_report_text(n),
+        report_text=build_report_text(n, probability, memberships),
     )

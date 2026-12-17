@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import base64
+import http.client
 import json
 import urllib.error
 import urllib.parse
@@ -34,6 +35,7 @@ def _extract_error_message(raw_body: bytes, default: str) -> str:
 
 
 CDSS_ANALYZE_PATH = "/internal/analyze"
+CDSS_EXPLAIN_PATH = "/internal/explain"
 SERVICE_KEY_HEADER = "X-Service-Key"
 _CDSS_DOWN = "The CDSS inference service is currently unreachable."
 
@@ -43,7 +45,9 @@ def _cdss_unavailable(message: str = _CDSS_DOWN) -> ApiError:
     return ApiError(502, "cdss_unavailable", message)
 
 
-def analyze_study(scan_id: int, orthanc_id: str) -> dict[str, Any]:
+def analyze_study(
+    scan_id: int, orthanc_id: str, path: str = CDSS_ANALYZE_PATH
+) -> dict[str, Any]:
     """Call ``POST {CDSS_URL}/internal/analyze`` and return the JSON object.
 
     Status mapping (plan C1 and the CDSS service contract):
@@ -58,6 +62,8 @@ def analyze_study(scan_id: int, orthanc_id: str) -> dict[str, Any]:
 
     Nothing about the patient or the result is logged.
     """
+    if remote := current_app.extensions.get("demo_predict"):
+        return dict(remote(scan_id, orthanc_id, path))
     base_url = str(current_app.config.get("CDSS_URL", "")).rstrip("/")
     if not base_url:
         raise _cdss_unavailable("CDSS service URL is not configured.")
@@ -69,7 +75,7 @@ def analyze_study(scan_id: int, orthanc_id: str) -> dict[str, Any]:
 
     body = json.dumps({"scan_id": scan_id, "orthanc_id": orthanc_id}).encode("utf-8")
     req = urllib.request.Request(
-        f"{base_url}{CDSS_ANALYZE_PATH}",
+        f"{base_url}{path}",
         data=body,
         headers={
             "Content-Type": "application/json",
@@ -126,8 +132,66 @@ def analyze_study(scan_id: int, orthanc_id: str) -> dict[str, Any]:
     return payload
 
 
+def _orthanc_get(
+    base_url: str, path: str, headers: dict[str, str], timeout: int
+) -> bytes:
+    """GET from Orthanc on a keep-alive connection, retrying one reset socket.
+
+    urllib always sends "Connection: close"; Orthanc for Windows sometimes resets
+    such connections before the reply is complete (seen on the first preview
+    render). A 404 is raised as ``ApiError(404)``, other errors as 503.
+    """
+    base = urllib.parse.urlsplit(base_url)
+    conn_cls = (
+        http.client.HTTPSConnection
+        if base.scheme == "https"
+        else http.client.HTTPConnection
+    )
+    for attempt in range(2):
+        conn = conn_cls(base.hostname or "127.0.0.1", base.port, timeout=timeout)
+        try:
+            conn.request("GET", f"{base.path.rstrip('/')}{path}", headers=headers)
+            reply = conn.getresponse()
+            body = reply.read()
+        except (OSError, http.client.HTTPException):
+            if attempt == 0:
+                continue
+            raise ApiError(
+                503, "orthanc_unavailable", "Orthanc PACS is currently unreachable."
+            ) from None
+        finally:
+            conn.close()
+        if reply.status == 404:
+            raise ApiError(404, "not_found", "Imaging study was not found in Orthanc.")
+        if reply.status >= 400:
+            raise ApiError(
+                503, "orthanc_unavailable", "Orthanc PACS returned an error."
+            )
+        return body
+    raise AssertionError("unreachable")  # pragma: no cover
+
+
+def _middle_instance(items: list[Any]) -> Any:
+    """Same rule as the CDSS service: the only instance or the middle slice."""
+
+    def key(item: Any) -> tuple[int, str]:
+        if isinstance(item, dict):
+            tags = item.get("MainDicomTags") or {}
+            try:
+                number = int(str(tags.get("InstanceNumber", "")).strip())
+            except ValueError:
+                number = 0
+            return number, str(item.get("ID", ""))
+        return 0, str(item)
+
+    ordered = sorted(items, key=key)
+    return ordered[len(ordered) // 2]
+
+
 def fetch_orthanc_preview(orthanc_id: str) -> bytes:
-    """Fetch a rendered PNG preview for the first instance of an Orthanc study."""
+    """Fetch a rendered PNG preview of the analysed instance of a study."""
+    if remote := current_app.extensions.get("demo_preview"):
+        return bytes(remote(orthanc_id))
     base_url = str(current_app.config.get("ORTHANC_URL", "")).rstrip("/")
     if not base_url:
         raise ApiError(
@@ -143,29 +207,9 @@ def fetch_orthanc_preview(orthanc_id: str) -> bytes:
         headers["Authorization"] = f"Basic {token}"
 
     safe_study = urllib.parse.quote(orthanc_id, safe="")
-    instances_req = urllib.request.Request(
-        f"{base_url}/studies/{safe_study}/instances",
-        headers=headers,
-        method="GET",
+    instances_raw = _orthanc_get(
+        base_url, f"/studies/{safe_study}/instances", headers, timeout
     )
-    try:
-        with urllib.request.urlopen(  # nosec B310
-            instances_req, timeout=timeout
-        ) as resp:
-            instances_raw = resp.read()
-    except urllib.error.HTTPError as exc:
-        if exc.code == 404:
-            raise ApiError(
-                404, "not_found", "Imaging study was not found in Orthanc."
-            ) from None
-        raise ApiError(
-            503, "orthanc_unavailable", "Orthanc PACS returned an error."
-        ) from None
-    except (urllib.error.URLError, TimeoutError, OSError):
-        raise ApiError(
-            503, "orthanc_unavailable", "Orthanc PACS is currently unreachable."
-        ) from None
-
     try:
         instances = json.loads(instances_raw.decode("utf-8"))
     except (UnicodeDecodeError, json.JSONDecodeError):
@@ -175,7 +219,7 @@ def fetch_orthanc_preview(orthanc_id: str) -> bytes:
 
     instance_id: str | None = None
     if isinstance(instances, list) and instances:
-        first = instances[0]
+        first = _middle_instance(instances)
         if isinstance(first, dict) and isinstance(first.get("ID"), str):
             instance_id = first["ID"]
         elif isinstance(first, str):
@@ -186,23 +230,11 @@ def fetch_orthanc_preview(orthanc_id: str) -> bytes:
     preview_headers = dict(headers)
     preview_headers["Accept"] = "image/png"
     safe_instance = urllib.parse.quote(instance_id, safe="")
-    preview_req = urllib.request.Request(
-        f"{base_url}/instances/{safe_instance}/preview",
-        headers=preview_headers,
-        method="GET",
+    return _orthanc_get(
+        base_url, f"/instances/{safe_instance}/preview", preview_headers, timeout
     )
-    try:
-        with urllib.request.urlopen(preview_req, timeout=timeout) as resp:  # nosec B310
-            return resp.read()
-    except urllib.error.HTTPError as exc:
-        if exc.code == 404:
-            raise ApiError(
-                404, "not_found", "Instance preview was not found in Orthanc."
-            ) from None
-        raise ApiError(
-            503, "orthanc_unavailable", "Orthanc PACS could not render the preview."
-        ) from None
-    except (urllib.error.URLError, TimeoutError, OSError):
-        raise ApiError(
-            503, "orthanc_unavailable", "Orthanc PACS is currently unreachable."
-        ) from None
+
+
+def explain_study(scan_id: int, orthanc_id: str) -> dict[str, Any]:
+    """Bonus B2.4: ask the service for an occlusion heatmap of the same study."""
+    return analyze_study(scan_id, orthanc_id, CDSS_EXPLAIN_PATH)

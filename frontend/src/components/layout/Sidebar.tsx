@@ -12,6 +12,12 @@ import {
   LogOut,
   UserCircle2,
   Contact,
+  Network,
+  ClipboardList,
+  Tags,
+  HeartPulse,
+  ScrollText,
+  Gauge,
 } from 'lucide-react';
 import { queryClient } from '../../api/queryClient';
 import { authApi } from '../../api/endpoints';
@@ -39,6 +45,18 @@ const NAV_ITEMS: NavItem[] = [
     roles: ['admin'],
   },
   {
+    label: 'Operations',
+    to: '/operations',
+    icon: <Gauge className="w-4 h-4" />,
+    roles: ['admin', 'staff'],
+  },
+  {
+    label: 'Access Log',
+    to: '/access-log',
+    icon: <ScrollText className="w-4 h-4" />,
+    roles: ['admin'],
+  },
+  {
     label: 'Appointments',
     to: '/appointments',
     icon: <Calendar className="w-4 h-4" />,
@@ -49,6 +67,12 @@ const NAV_ITEMS: NavItem[] = [
     to: '/patients',
     icon: <Contact className="w-4 h-4" />,
     roles: ['staff'],
+  },
+  {
+    label: 'My Health Record',
+    to: '/my-record',
+    icon: <HeartPulse className="w-4 h-4" />,
+    roles: ['patient'],
   },
   {
     label: 'Musculoskeletal EMR',
@@ -69,10 +93,28 @@ const NAV_ITEMS: NavItem[] = [
     roles: ['staff', 'patient'],
   },
   {
+    label: 'RIS Worklist & Orders',
+    to: '/ris',
+    icon: <ClipboardList className="w-4 h-4" />,
+    roles: ['staff'],
+  },
+  {
+    label: 'Coding & Data Quality',
+    to: '/coding',
+    icon: <Tags className="w-4 h-4" />,
+    roles: ['admin', 'staff'],
+  },
+  {
     label: 'Billing & ICD-10',
     to: '/billing',
     icon: <CreditCard className="w-4 h-4" />,
     roles: ['admin', 'staff', 'patient'],
+  },
+  {
+    label: 'HL7 Interface',
+    to: '/hl7',
+    icon: <Network className="w-4 h-4" />,
+    roles: ['admin', 'staff'],
   },
   {
     label: 'My Profile',
@@ -100,8 +142,8 @@ export const Sidebar: React.FC = () => {
   };
 
   return (
-    <aside className="w-64 bg-slate-900 text-slate-200 flex flex-col min-h-screen shrink-0">
-      <div className="h-16 px-6 flex items-center gap-3 border-b border-slate-800">
+    <aside className="w-64 bg-slate-900 text-slate-200 flex flex-col h-screen sticky top-0 shrink-0">
+      <div className="h-16 px-6 flex items-center gap-3 border-b border-slate-800 shrink-0">
         <div className="p-1.5 bg-blue-600 rounded-lg text-white">
           <Activity className="w-5 h-5" />
         </div>
@@ -111,7 +153,7 @@ export const Sidebar: React.FC = () => {
         </div>
       </div>
 
-      <nav className="flex-1 px-3 py-4 space-y-1">
+      <nav className="flex-1 min-h-0 overflow-y-auto px-3 py-4 space-y-1">
         {visibleItems.map((item) => (
           <NavLink
             key={item.to}
@@ -130,7 +172,7 @@ export const Sidebar: React.FC = () => {
         ))}
       </nav>
 
-      <div className="p-4 border-t border-slate-800">
+      <div className="p-4 border-t border-slate-800 shrink-0" data-testid="sidebar-footer">
         <button
           type="button"
           onClick={handleSignOut}

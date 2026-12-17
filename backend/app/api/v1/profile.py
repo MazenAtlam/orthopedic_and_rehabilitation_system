@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from flask import Blueprint, Response, jsonify, request
+from flask import Blueprint, Response, current_app, jsonify, request
 from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 
@@ -14,8 +14,17 @@ from app.api.v1.serializers import serialize_user
 from app.auth import current_actor, load_actor, write_audit
 from app.errors import ApiError, FieldError
 from app.extensions import bcrypt, db
+from app.hl7 import events as hl7_events
 from app.models import Staff, User
-from app.schemas import ValidationError, as_email, as_phone, as_text, require_object
+from app.services.account_tokens import send_verification_email
+from app.schemas import (
+    ValidationError,
+    as_email,
+    as_person_name,
+    as_phone,
+    as_text,
+    require_object,
+)
 
 profile_bp = Blueprint("profile", __name__, url_prefix="/profile")
 profile_bp.before_request(load_actor)
@@ -67,7 +76,7 @@ def _validate_staff_updates(payload: dict[str, Any]) -> dict[str, Any]:
     values: dict[str, Any] = {}
     if "full_name" in payload:
         try:
-            name = as_text(payload["full_name"], "full_name", max_length=150)
+            name = as_person_name(payload["full_name"], "full_name")
             if name is None:
                 raise ValidationError(
                     [FieldError("full_name", "This field is required.", "required")]
@@ -154,7 +163,9 @@ def update_profile() -> Response:
     if role_payload:
         try:
             if user.patient_profile is not None:
-                role_values = validate_patient_updates(role_payload)
+                role_values = validate_patient_updates(
+                    role_payload, user.patient_profile.birth_date
+                )
             else:
                 role_values = _validate_staff_updates(role_payload)
         except ValidationError as exc:
@@ -174,12 +185,18 @@ def update_profile() -> Response:
                 409, "email_exists", "An account with this email already exists."
             )
         user.email = new_email
+        if current_app.config["EMAIL_VERIFICATION_REQUIRED"]:
+            user.email_verified_at = None
+            db.session.flush()
+            send_verification_email(user)
 
     target = user.patient_profile or user.staff_profile
     for field, value in role_values.items():
         setattr(target, field, value)
 
     write_audit("profile_updated", f"user:{user.user_id}")
+    if user.patient_profile is not None:
+        hl7_events.patient_updated(db.session(), user.patient_profile)
     response = jsonify(_payload_for(user))
     try:
         db.session.commit()

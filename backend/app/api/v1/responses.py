@@ -7,7 +7,7 @@ from typing import Any
 from flask import Response, jsonify, request
 
 
-def _wants_pagination() -> bool:
+def wants_pagination() -> bool:
     """Report whether the caller explicitly opted into a paginated envelope."""
     if "page" in request.args or "page_size" in request.args:
         return True
@@ -29,7 +29,7 @@ def list_response(
     ``paginated=true``. This keeps the React API wrappers simple while retaining
     an opt-in paginated representation for server-side consumers.
     """
-    if not _wants_pagination():
+    if not wants_pagination():
         return jsonify(items)
     return jsonify(
         {
