@@ -3,7 +3,8 @@
 __pycache__
 .pytest_cache
 .mypy_cache
-models
+models/*
+!models/config.json
 overlays
 demo
 tests
